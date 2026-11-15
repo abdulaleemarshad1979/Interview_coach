@@ -29,3 +29,5 @@ Rollback uses the recorded starting Git revision/deployment without destructive 
 ## Production check on 14 October 2026
 
 The updated frontend and API were deployed to [Interview Coach](https://interview-coach-nu-coral.vercel.app/). The main production URL is public; Vercel Authentication still protects previews and generated deployment URLs. Unauthenticated `/api/health` returned 200. Production logs recorded a successful MongoDB connection; malformed college input returned `INVALID_PORTAL_INPUT` 400, and a synthetic invalid ACET account returned `INVALID_PORTAL_CREDENTIALS` 401 after reaching the college verifier. The same synthetic AUS request returned `PORTAL_VERIFICATION_REQUIRED` 503 because the official portal requires browser verification. The retired account endpoints returned 410. A credentialed production college login was not attempted; it requires an authorized ECAP account.
+
+Current production URL (checked 15 Nov 2026): [interviewcoach-hub.vercel.app](https://interviewcoach-hub.vercel.app/); `/api/health` reported healthy. The URL above no longer resolves.

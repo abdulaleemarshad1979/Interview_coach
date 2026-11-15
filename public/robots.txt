@@ -2,4 +2,4 @@ User-agent: *
 Allow: /
 Disallow: /api/
 
-Sitemap: https://interview-coach-nu-coral.vercel.app/sitemap.xml
+Sitemap: https://interviewcoach-hub.vercel.app/sitemap.xml
