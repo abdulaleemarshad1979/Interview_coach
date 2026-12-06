@@ -13,6 +13,8 @@ import { createMeetingRouter } from "./backend/meetings";
 import { createCampusRouter, profileReadFilter, mayReadProfile } from "./backend/campus";
 import { pageParameters } from "./backend/campusValidation";
 import { createApiLimiter, restrictOrigins } from "./backend/security";
+import compression from "compression";
+import { createGate, GateFull, shedLoad } from "./backend/loadShed";
 import { buildGithubContext, fetchRepos, enrichRepo } from "./backend/github";
 import { createDiscussionRouter } from "./backend/discussion/router";
 import { verifyCollegePortal, loginToPortal, validatePortalLogin, PortalError, portalUrl, AUS_UNSUPPORTED } from "./backend/collegePortal";
@@ -380,6 +382,9 @@ const app = express();
 app.disable("x-powered-by");
 const proxyHops = process.env.TRUST_PROXY_HOPS ?? (process.env.VERCEL ? "1" : "");
 if (/^\d+$/.test(proxyHops)) app.set("trust proxy", Number(proxyHops));
+app.use(shedLoad(Number(process.env.MAX_IN_FLIGHT) || 150));
+// Gzip text responses (JSON, HTML, JS) but never buffer server-sent event streams.
+app.use(compression({ filter: (req, res) => !String(res.getHeader("Content-Type") || "").includes("event-stream") && !String(req.headers.accept || "").includes("event-stream") && compression.filter(req, res) }));
 app.use(helmet({ contentSecurityPolicy: false, crossOriginEmbedderPolicy: false }));
 app.use("/api", restrictOrigins);
 app.use("/api", (_req, res, next) => { res.setHeader("Cache-Control", "private, no-store"); next(); });
@@ -979,6 +984,7 @@ app.post("/api/college/sync-public", requireAuth, async (req: any, res) => {
   } catch { res.status(503).json({ error: "Sync is temporarily unavailable.", retryable: true }); }
 });
 
+const portalGate = createGate(Number(process.env.PORTAL_LOGIN_CONCURRENCY) || 6, 40);
 app.post("/api/college/login", async (req, res) => {
   res.setHeader("Cache-Control", "private, no-store");
   try {
@@ -987,7 +993,9 @@ app.post("/api/college/login", async (req, res) => {
     const started = Date.now();
     const db = connectDB(); // overlaps the DB handshake with the portal round trips
     db.catch(() => {});
-    const portalSession = await loginToPortal(credentials.rollNo, credentials.password, credentials.portal);
+    // At most 6 simultaneous ERP logins (queue of 40): protects our memory and the college server during a rush.
+    const portalSession = await portalGate(() => loginToPortal(credentials.rollNo, credentials.password, credentials.portal))
+      .catch(error => { throw error instanceof GateFull ? new PortalError("PORTAL_BUSY", "Many students are signing in right now. Please try again in a few seconds.", 503) : error; });
     const portalMs = Date.now() - started;
     await db;
     const email = `${credentials.rollNo.toLowerCase()}@aec.edu.in`;
@@ -3374,7 +3382,7 @@ async function initServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), "dist", "client");
-    app.use(express.static(distPath));
+    app.use(express.static(distPath, { setHeaders: (res, file) => { if (/[\\/]assets[\\/]/.test(file)) res.setHeader("Cache-Control", "public, max-age=31536000, immutable"); } }));
     app.get("*", (req, res) => {
       res.sendFile(path.join(distPath, "index.html"));
     });
@@ -3386,6 +3394,10 @@ async function initServer() {
     });
   }
 }
+
+// One stray rejection must not take the whole API (and every student's session) down.
+process.on("unhandledRejection", reason => console.error("[process] unhandled rejection", reason instanceof Error ? reason.message : reason));
+process.on("SIGTERM", () => { console.log("[process] SIGTERM: draining"); server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 10000).unref(); });
 
 if (process.env.TEST_MODE !== "true") initServer().catch((err) => {
   console.error("Server boot error:", err);
