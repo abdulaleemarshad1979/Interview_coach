@@ -10,6 +10,8 @@
 .coach-muted { color: #64748b; font-size: .88rem; }
 .coach-panel { background: #fff; border: 1px solid #dce4ec; border-radius: .75rem; padding: 1.5rem; margin-bottom: 1rem; }
 .coach-config, .coach-room-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(280px, 1fr); gap: 1.5rem; align-items: start; }
+.coach-stage { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 1.5rem; align-items: start; }
+.coach-stage .coach-room-grid { grid-template-columns: 1fr; }
 .coach-form-grid, .coach-report-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
 .coach-page label { display: flex; flex-direction: column; gap: .4rem; margin-bottom: 1rem; font-size: .85rem; font-weight: 600; }
 .coach-page input, .coach-page select, .coach-page textarea { width: 100%; border: 1px solid #cbd5e1; border-radius: .4rem; padding: .65rem .75rem; font-size: .95rem; font-weight: 400; }
@@ -75,7 +77,7 @@
 .coach-history .coach-heading { margin-bottom: 1rem; }
 .coach-page progress { width: 100%; height: .4rem; accent-color: #004f9f; }
 @media (max-width: 800px) {
-  .coach-config, .coach-room-grid { grid-template-columns: 1fr; }
+  .coach-config, .coach-room-grid, .coach-stage { grid-template-columns: 1fr; }
   .coach-report-grid { grid-template-columns: 1fr; }
   .coach-page { padding: 1.5rem 1rem; }
 }

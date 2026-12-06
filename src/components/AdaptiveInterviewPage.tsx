@@ -210,13 +210,13 @@ export default function AdaptiveInterviewPage({ studentProfile, analysisResult, 
     {session?.report && <Suspense fallback={<p className="coach-muted" role="status">Loading your report…</p>}><EvidenceReport report={session.report} turns={session.turns} /></Suspense>}
     {session && !session.report && <>
       <SessionBar endsAt={session.endsAt} durationMinutes={session.config.durationMinutes} state={session.state} answers={session.turns.filter(turn => turn.role === 'candidate').length} hasQuestion={Boolean(session.currentQuestion)} />
+      <div className="coach-stage">
       <MemoCamera onSample={onCameraSample} />
       <div className="coach-room-grid"><section className="coach-panel coach-question"><p className="coach-eyebrow">Your interviewer</p><h2>{currentUtterance || 'Ready when you are'}</h2>
         {session.currentQuestion?.groundedIn && <p className="coach-muted">Following up on your answer: “{session.currentQuestion.groundedIn}”</p>}
         {(busy || session.isProcessing) && <div className="coach-notice" role="status"><p>{status || 'Preparing the next turn…'}</p>{preview && <p className="coach-preview">{preview}</p>}<button className="coach-button" onClick={() => void cancelRequest()}>Cancel request</button></div>}
         <div className="coach-actions"><button className="coach-button" disabled={!currentUtterance || busy || recording} onClick={() => speaking ? (stopNaturalSpeech(), setSpeaking(false)) : (primeSpeech(), void say(currentUtterance))}>{speaking ? <VolumeX size={17} /> : <Volume2 size={17} />}{speaking ? 'Stop voice' : 'Replay question'}</button>
           <label className="coach-inline-label"><input type="checkbox" checked={autoSpeak} onChange={event => { setAutoSpeak(event.target.checked); if (!event.target.checked) { stopNaturalSpeech(); setSpeaking(false); } }} />Speak new questions</label></div>
-        <details><summary>Voice settings</summary><div className="coach-form-grid"><label>Voice<select value={voice.voice} onChange={event => updateVoice({ voice: event.target.value as VoiceOptions['voice'] })}>{[['Jade-PlayAI','Jade'],['Aaliyah-PlayAI','Aaliyah'],['Constance-PlayAI','Constance'],['Fritz-PlayAI','Fritz']].map(([value,label]) => <option value={value} key={value}>{label}</option>)}</select></label><label>Provider<select value={voice.provider || 'groq'} onChange={event => updateVoice({ provider: event.target.value as VoiceOptions['provider'] })}><option value="groq">Groq PlayAI</option><option value="browser">Browser speech</option></select></label></div></details>
       </section><section className="coach-panel"><p className="coach-eyebrow">Your response</p><h2>Take a moment, then answer</h2>
         <div className="coach-actions"><button className="coach-button" disabled={busy || (!recording && !canAnswer)} onClick={() => recording ? void endRecording() : void beginRecording()}>{recording ? <Square size={17} /> : <Mic size={17} />}{recording ? 'Stop and transcribe' : 'Record answer'}</button>{recording && <span role="status">{captureInfo.speaking ? 'Speech detected' : 'Listening'} · {Math.floor(captureInfo.durationMs / 1000)}s</span>}</div>
         {recording && <><progress aria-label="Microphone activity" max={1} value={captureInfo.level} />{captureInfo.silenceMs > 1800 && <p className="coach-muted">Take your time. Stop recording when your answer is complete.</p>}</>}
@@ -228,6 +228,7 @@ export default function AdaptiveInterviewPage({ studentProfile, analysisResult, 
           <button className="coach-button" disabled={busy || recording || session.isProcessing || session.turns.every(turn => turn.role !== 'candidate')} onClick={() => void run({ action: 'complete', requestId: crypto.randomUUID() })}>Finish & get report</button>
           {session.state === 'PREPARING' && <button className="coach-button primary" disabled={busy} onClick={() => void run({ action: 'start', requestId: retry?.requestId || crypto.randomUUID() })}>Begin questions</button>}</div>
       </section></div>
+      </div>
       <details className="coach-panel"><summary>Conversation transcript · {session.turns.length} turns</summary>{session.turns.map(turn => <div key={turn.id} className="coach-transcript-turn"><strong>{turn.role === 'candidate' ? 'You' : 'Interviewer'}</strong><p>{turn.text}</p></div>)}</details>
       <p className="coach-muted">Saved to your account. Leaving this page releases the microphone and stops playback; you can resume from history.</p>
     </>}

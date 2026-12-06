@@ -48,7 +48,7 @@ export type VoiceAudioPlayer = (
   audio: VoiceAudio, options: VoiceOptions, signal: AbortSignal, onStart: () => void,
 ) => Promise<void>;
 
-const OPTION_KEY = "interview_voice_options_v2";
+const OPTION_KEY = "interview_voice_options_v3";
 const DEFAULT_OPTIONS: VoiceOptions = { voice: "Jade-PlayAI", rate: 1, provider: "mithi", allowBrowserFallback: true };
 let memoryOptions = { ...DEFAULT_OPTIONS };
 
@@ -148,6 +148,7 @@ const MITHI_BASE = "/mithi/";
 interface MithiRuntime { worker: Worker; ready: Promise<void>; }
 let mithiRuntime: MithiRuntime | null = null;
 let mithiUnavailable = false;
+let mithiFailure = "";
 let mithiRequestId = 0;
 let mithiQueue: Promise<unknown> = Promise.resolve();
 
@@ -167,9 +168,9 @@ export function preloadNaturalVoice(): void {
         if (event.data?.type === "ready") { clearTimeout(timer); worker.removeEventListener("message", onReady); resolve(); }
         else if (event.data?.type === "error" && event.data.id === undefined) { clearTimeout(timer); reject(new Error(String(event.data.message))); }
       });
-      worker.addEventListener("error", () => { clearTimeout(timer); reject(new Error("Mithi voice failed to start.")); });
+      worker.addEventListener("error", (event: ErrorEvent) => { clearTimeout(timer); reject(new Error(`Mithi voice failed to start${event.message ? `: ${event.message}` : ""}.`)); });
     });
-    ready.catch(() => { mithiUnavailable = true; worker.terminate(); mithiRuntime = null; });
+    ready.catch((error: Error) => { mithiUnavailable = true; mithiFailure = error.message; worker.terminate(); mithiRuntime = null; });
     worker.postMessage({ type: "init", base: MITHI_BASE, threads: Math.min(4, navigator.hardwareConcurrency || 2), frontend: true });
     mithiRuntime = { worker, ready };
   } catch { mithiUnavailable = true; }
@@ -194,10 +195,10 @@ const mithiProvider: VoiceSynthesisProvider = {
   async synthesize(text, options, signal) {
     requireActive(signal);
     preloadNaturalVoice();
-    if (!mithiRuntime) throw new VoiceServiceError("Natural voice is not available on this device.");
+    if (!mithiRuntime) throw new VoiceServiceError(mithiFailure ? `Natural voice failed (${mithiFailure.replace(/[.\s]+$/, "")}).` : "Natural voice is not available on this device.");
     const runtime = mithiRuntime;
-    // Not loaded yet: do not make the candidate wait; the server voice speaks this line while loading continues.
-    const loaded = await Promise.race([runtime.ready.then(() => true), new Promise<boolean>(resolve => setTimeout(() => resolve(false), 2500))]);
+    // First use downloads about 25 MB: allow it time so the natural voice, not a fallback, speaks the first question.
+    const loaded = await Promise.race([runtime.ready.then(() => true), new Promise<boolean>(resolve => setTimeout(() => resolve(false), 20000))]);
     requireActive(signal);
     if (!loaded) throw new VoiceServiceError("Natural voice is still loading.");
     const run = async (): Promise<VoiceAudio> => {
@@ -371,6 +372,7 @@ interface SpeechJob {
   started: boolean;
   /** Why the selected provider failed before browser fallback; kept so the fallback error does not hide it. */
   primaryError?: string;
+  lastProvider?: string;
 }
 
 export class VoicePlaybackEngine {
@@ -468,8 +470,10 @@ export class VoicePlaybackEngine {
               const nextId = provider!.id === "mithi" ? "groq" : provider!.id === "groq" && job.options.allowBrowserFallback ? "browser" : null;
               const fallback = nextId ? this.providers.get(nextId) : undefined;
               if (!fallback) throw error;
-              if (nextId === "browser") job.primaryError ||= error instanceof Error ? error.message : String(error);
+              const reason = error instanceof Error ? error.message : String(error);
+              job.primaryError = [job.primaryError, reason].filter(Boolean).join(" ");
               provider = fallback;
+              job.lastProvider = fallback.id;
             }
           }
           requireActive(signal);
@@ -502,7 +506,7 @@ export class VoicePlaybackEngine {
     } catch (error) {
       if (signal.aborted || job.settled) return;
       const failure = error instanceof Error ? error.message : "Speech playback failed. Try replaying the question.";
-      const message = job.primaryError ? `${job.primaryError.replace(/[.\s]+$/, "")}. Browser fallback also failed: ${failure}` : failure;
+      const message = job.primaryError ? `${job.primaryError.replace(/[.\s]+$/, "")}. ${job.lastProvider === "browser" ? "Browser fallback" : "Last voice"} also failed: ${failure}` : failure;
       job.controller.abort();
       this.publish({ status: "error", error: message });
       this.settle(job, "failed", message);
