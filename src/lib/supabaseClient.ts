@@ -1,16 +1,7 @@
 // Custom local MongoDB auth client replacing the online Supabase client.
 // This maintains interface compatibility so that the existing UI code continues to work seamlessly.
 
-function getApiUrl(path: string): string {
-  const cleanPath = path.startsWith("/") ? path : `/${path}`;
-  if (typeof window !== "undefined" && window.location.pathname.includes("/proxy/")) {
-    const match = window.location.pathname.match(/^(\/user\/[^/]+\/proxy\/\d+)/);
-    if (match) {
-      return `${match[1]}${cleanPath}`;
-    }
-  }
-  return cleanPath;
-}
+import { getApiUrl } from "./api";
 
 type AuthChangeEvent = "SIGNED_IN" | "SIGNED_OUT" | "USER_UPDATED" | "INITIAL_SESSION";
 type AuthChangeListener = (event: AuthChangeEvent, session: any | null) => void;

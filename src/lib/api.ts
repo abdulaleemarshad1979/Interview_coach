@@ -24,6 +24,9 @@ export function getWsUrl(path: string): string {
     }
   }
   
+  // Split deploy: sockets go to the backend host, not the static frontend.
+  if (API_BASE) return `${API_BASE.replace(/^http/, "ws")}${cleanPath}`;
+
   // Local fallback
   const host = typeof window !== "undefined" 
     ? ((window.location.port && window.location.port !== "3000" && window.location.port !== "5173") 
