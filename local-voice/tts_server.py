@@ -53,8 +53,8 @@ def load_model():
 
     print(f"[TTS] Loading Mithi Tiny from {args.model_dir} ...")
     _tts = Mithi(device=args.device)
-    # Warm up so the first real request is not slow.
-    _tts.synthesize("Ready.", lang=args.lang, voice=args.voice)
+    if args.warmup:  # off by default: the warm-up pass alone can exceed a 512 MB instance
+        _tts.synthesize("Ready.", lang=args.lang, voice=args.voice)
     print("[TTS] Ready.")
 
 
@@ -99,6 +99,7 @@ def parse_args():
     p.add_argument("--voice", default="charvi", choices=["charvi", "satvik"])
     p.add_argument("--lang", default="en", choices=sorted(LANGS))
     p.add_argument("--device", default="cpu")
+    p.add_argument("--warmup", action="store_true")
     p.add_argument("--threads", type=int, default=4)
     return p.parse_args()
 
