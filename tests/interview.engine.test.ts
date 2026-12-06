@@ -46,6 +46,14 @@ test('a fresh question is not flagged as a repeat just because the old utterance
   assert.throws(() => validateDecision(same, session, false), /repeated/);
 });
 
+test('a third consecutive follow-up becomes a topic transition instead of failing the turn', () => {
+  const session = fixture();
+  session.memory.followUpCount = 2;
+  const result = validateDecision(decision(), session, false);
+  assert.equal(result.action, 'TRANSITION');
+  assert.equal(result.grounding, null);
+});
+
 function report(session: InterviewSession) {
   const evidence = [{ turnId: 'a1', quote: 'using JWT', explanation: 'Names the concrete token mechanism used.' }];
   return { summary: 'Transcript-based practice feedback.', dimensions: Object.fromEntries(INTERVIEW_DIMENSIONS.map(name => [name, { score: 70, feedback: 'Describe the security tradeoffs in more detail.', evidence }])), strengths: [{ text: 'Identifies a concrete mechanism.', evidence }], improvements: [{ text: 'Explain token security.', evidence }], practiceExercises: ['Explain how to revoke a stolen refresh token.'], limitations: ['Only one answer is available.'] };
@@ -79,8 +87,6 @@ test('follow-ups must cite latest candidate evidence and refer to its actual con
   assert.doesNotThrow(() => validateDecision(goQuestion, goSession, false));
   assert.equal(validateDecision({ ...decision(), utterance: `Are you ready? ${decision().utterance}` }, session, false).utterance, decision().question.text);
   assert.equal(validateDecision({ ...decision(), utterance: 'Could you explain your JWT refresh approach?' }, session, false).utterance, decision().question.text);
-  session.memory.followUpCount = 2;
-  assert.throws(() => validateDecision(decision(), session, false));
 });
 test('context retains factual memory while bounding old transcripts and resume text', () => {
   const session = fixture();

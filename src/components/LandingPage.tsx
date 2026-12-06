@@ -179,7 +179,7 @@ export default function LandingPage({ onNavigate, isLoggedIn }: LandingPageProps
             </div>
             <h4 className="text-white font-display font-semibold text-lg mb-3">Live Adaptive Questions</h4>
             <p className="text-gray-400 text-sm leading-relaxed">
-              Questions escalate dynamically. As you answer, Gemini Live API handles audio reasoning, presenting tougher logic, systems architecture, and design trade-off queries.
+              Questions escalate dynamically. As you answer, adaptive AI listens to your spoken answers and reasons over them, presenting tougher logic, systems architecture, and design trade-off queries.
             </p>
           </div>
 

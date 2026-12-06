@@ -19,6 +19,18 @@ if (typeof window !== "undefined") {
   }
 }
 
+// A deploy replaces hashed chunk files; a tab opened before it 404s on the next lazy page. Reload once to pick up the new build.
+const reloadForNewBuild = () => {
+  const last = Number(sessionStorage.getItem('chunk_reload') || 0);
+  if (Date.now() - last < 30000) return;
+  sessionStorage.setItem('chunk_reload', String(Date.now()));
+  window.location.reload();
+};
+window.addEventListener('vite:preloadError', reloadForNewBuild);
+window.addEventListener('unhandledrejection', event => {
+  if (/dynamically imported module|Importing a module script failed/i.test(String(event.reason?.message || event.reason))) reloadForNewBuild();
+});
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />

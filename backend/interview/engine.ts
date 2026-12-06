@@ -146,6 +146,8 @@ export function validateDecision(value: unknown, session: InterviewSession, isSt
   // The opener's first answer is still INTRODUCTION, which only allows a fresh question. The prompt favours follow-ups,
   // so treat a FOLLOW_UP/TRANSITION there as a new question instead of failing the turn and repeating the old one.
   if (!isStart && session.state === 'INTRODUCTION' && (action === 'FOLLOW_UP' || action === 'TRANSITION')) { action = 'ASK'; result.grounding = null; }
+  // After two follow-ups the model sometimes asks for a third; move on to a new topic instead of failing the turn.
+  else if (!isStart && action === 'FOLLOW_UP' && session.memory.followUpCount >= 2) { action = 'TRANSITION'; result.grounding = null; }
   if (!['ASK', 'FOLLOW_UP', 'TRANSITION', 'CLOSE'].includes(action) || (isStart && action !== 'ASK') || (!isStart && session.state === 'INTRODUCTION' && !['ASK', 'CLOSE'].includes(action)) || (forceClose && action !== 'CLOSE')) {
     throw new ServiceError(502, 'INVALID_AI_RESPONSE', 'The AI returned an invalid interview action. Please retry.', true);
   }

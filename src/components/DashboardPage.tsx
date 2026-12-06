@@ -314,7 +314,7 @@ export default function DashboardPage({ studentProfile, scorecard, analysisResul
               <div className="space-y-2">
                 <h3 className="text-lg font-display font-semibold text-white">No Mock Interviews Logged</h3>
                 <p className="text-gray-400 text-sm max-w-md mx-auto leading-relaxed">
-                  Your preparation pipeline is empty. Submit your GitHub repository list and upload your resume PDF to let Gemini synthesize an adaptive mock technical interview.
+                  Your preparation pipeline is empty. Submit your GitHub repository list and upload your resume PDF to let the AI build an adaptive mock technical interview.
                 </p>
               </div>
               <button

@@ -31,7 +31,7 @@ const ANALYSIS_STAGES = [
   "Contacting GitHub REST API...",
   "Fetching public repository structures and primary stacks...",
   "Parsing code quality, stargazers, and folder definitions...",
-  "Sending resume PDF bytes directly to Gemini Flash for OCR-free layout reading...",
+  "Sending resume PDF bytes to the AI for layout-aware reading...",
   "Running cross-reference algorithm comparing portfolio claims to GitHub code...",
   "Formulating scorecards and aligning diagnostic suggestions..."
 ];
