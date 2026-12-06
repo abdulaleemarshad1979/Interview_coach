@@ -140,7 +140,10 @@ interface InterviewDecision {
 
 export function validateDecision(value: unknown, session: InterviewSession, isStart: boolean, forceClose = false): InterviewDecision {
   const result = object(value);
-  const action = result.action;
+  let action = result.action;
+  // The opener's first answer is still INTRODUCTION, which only allows a fresh question. The prompt favours follow-ups,
+  // so treat a FOLLOW_UP/TRANSITION there as a new question instead of failing the turn and repeating the old one.
+  if (!isStart && session.state === 'INTRODUCTION' && (action === 'FOLLOW_UP' || action === 'TRANSITION')) { action = 'ASK'; result.grounding = null; }
   if (!['ASK', 'FOLLOW_UP', 'TRANSITION', 'CLOSE'].includes(action) || (isStart && action !== 'ASK') || (!isStart && session.state === 'INTRODUCTION' && !['ASK', 'CLOSE'].includes(action)) || (forceClose && action !== 'CLOSE')) {
     throw new ServiceError(502, 'INVALID_AI_RESPONSE', 'The AI returned an invalid interview action. Please retry.', true);
   }
@@ -152,8 +155,9 @@ export function validateDecision(value: unknown, session: InterviewSession, isSt
   let grounding: InterviewDecision['grounding'] = null;
   if (action !== 'CLOSE') {
     const proposed = object(result.question);
-    const questionText = text(proposed.text, 'question', 1200);
-    if ((questionText.match(/\?/g) || []).length > 1) throw new ServiceError(502, 'INVALID_AI_RESPONSE', 'The interviewer returned more than one question. Please retry.', true);
+    let questionText = text(proposed.text, 'question', 1200);
+    // Two-part questions are common model output; ask only the first part rather than failing the whole turn.
+    if ((questionText.match(/\?/g) || []).length > 1) questionText = questionText.slice(0, questionText.indexOf('?') + 1).trim();
     // Models sometimes paraphrase the structured question in their spoken text. The
     // structured question is the saved source of truth, so speak it verbatim instead
     // of failing the entire turn and leaving a new interview stuck in PREPARING.

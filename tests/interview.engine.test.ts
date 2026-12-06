@@ -28,6 +28,14 @@ function decision() {
     memory: { summary: 'Candidate described JWT authentication and refresh-token rotation.', claims: [{ text: 'Used JWT', turnId: 'a1', quote: 'using JWT' }], followUpOpportunities: ['Stolen refresh token recovery'] },
   };
 }
+test('a follow-up proposed during INTRODUCTION is accepted as a fresh question, not rejected', () => {
+  const session = fixture();
+  session.state = 'INTRODUCTION';
+  const result = validateDecision({ ...decision(), action: 'FOLLOW_UP' }, session, false);
+  assert.equal(result.action, 'ASK');
+  assert.equal(result.grounding, null);
+});
+
 function report(session: InterviewSession) {
   const evidence = [{ turnId: 'a1', quote: 'using JWT', explanation: 'Names the concrete token mechanism used.' }];
   return { summary: 'Transcript-based practice feedback.', dimensions: Object.fromEntries(INTERVIEW_DIMENSIONS.map(name => [name, { score: 70, feedback: 'Describe the security tradeoffs in more detail.', evidence }])), strengths: [{ text: 'Identifies a concrete mechanism.', evidence }], improvements: [{ text: 'Explain token security.', evidence }], practiceExercises: ['Explain how to revoke a stolen refresh token.'], limitations: ['Only one answer is available.'] };
