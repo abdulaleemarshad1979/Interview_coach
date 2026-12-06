@@ -30,11 +30,12 @@ services:
       - { key: LOCAL_TTS_URL, sync: false }        # https://interview-coach-voice.onrender.com/speak
       - { key: TTS_TOKEN, sync: false }            # same random value on both services
       - { key: AI_MAX_CONCURRENT_REQUESTS, value: "12" }
-  - type: web # free tier has no private services, so this is public and guarded by TTS_TOKEN
+  # Mithi (torch) needs ~1 GB at synthesis: it crash-loops on the 512 MB free tier (verified on Render). Use starter or above.
+  - type: web # public, guarded by TTS_TOKEN
     name: interview-coach-voice
     runtime: docker
     region: singapore
-    plan: free
+    plan: starter
     dockerfilePath: ./local-voice/Dockerfile
     dockerContext: ./local-voice
     envVars:
