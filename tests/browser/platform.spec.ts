@@ -21,7 +21,8 @@ async function signIn(page: Page, rollNo: string, path = '/') {
 test('college portal login, saved interview and explicit missing-provider failure', async ({ page, request }) => {
   const account = await createAccount(request, 'Interview candidate');
   await signIn(page, account.rollNo);
-  await expect.poll(() => page.getByAltText('Aditya University Logo').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  await expect(page.getByRole('button', { name: 'Interview Coach home' })).toBeVisible();
+  await expect(page.getByAltText('Aditya University Logo')).toHaveCount(0);
   await page.getByRole('button', { name: 'Live Interview', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Prepare for your next conversation' })).toBeVisible();
   await page.getByLabel('Target role', { exact: true }).fill('Backend engineer');
@@ -37,6 +38,9 @@ test('college portal login, saved interview and explicit missing-provider failur
   await expect(page.getByRole('heading', { name: 'Backend engineer', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Resume', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Begin questions' })).toBeVisible();
+  await page.getByRole('button', { name: 'Profile', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Interview history' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Backend engineer', exact: true })).toBeVisible();
 });
 
 test('camera observer tracks a visible face using local model assets', async ({ page, request }) => {

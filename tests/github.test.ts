@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildGithubContext, diffRepos, type RepoCache, type RepoRecord } from '../backend/github';
+import { buildGithubContext, diffRepos, matchClaimsToGitHub, normalizeGitHubUsername, type RepoCache, type RepoRecord } from '../backend/github';
 
 const repo = (id: number, name: string, pushedAt = '2026-01-01T00:00:00Z'): RepoRecord => ({ id, name, description: `${name} desc`, language: 'TypeScript', stars: 1, forks: 0, url: `https://github.com/u/${name}`, pushedAt, topics: [] });
 
@@ -44,4 +44,23 @@ test('no new repositories falls back to the stored set; GitHub outage uses the c
   assert.match(same, /Existing repositories[\s\S]*old/);
   const down = await buildGithubContext('owner', 'u', cache, (async () => new Response('x', { status: 403 })) as typeof fetch);
   assert.match(down, /cached; GitHub unreachable[\s\S]*old/);
+});
+
+
+test('GitHub usernames are extracted from handles and profile URLs', () => {
+  for (const input of ['octo-cat', '@octo-cat', 'https://github.com/octo-cat', 'github.com/octo-cat/', 'https://www.github.com/octo-cat/repo?tab=x', ' http://github.com/octo-cat ']) {
+    assert.equal(normalizeGitHubUsername(input), 'octo-cat', input);
+  }
+  for (const input of ['', 'https://gitlab.com/x', 'bad name', '-lead', 'a--b', '../etc', 'x'.repeat(40), undefined]) {
+    assert.equal(normalizeGitHubUsername(input), '', String(input));
+  }
+});
+
+test('resume skills are matched to GitHub evidence on word boundaries', () => {
+  const repos = [{ name: 'shop-api', description: 'A good REST service', languages: ['TypeScript'], topics: ['docker'], readme: 'Built with Node.js and C++ bindings' }];
+  const result = matchClaimsToGitHub(['typescript', 'Docker', 'Node.js', 'C++', 'Go', 'Rust', 'Go'], repos);
+  assert.deepEqual(result.provenClaims.map((c) => c.split(' — ')[0]), ['typescript', 'Docker', 'Node.js', 'C++']);
+  assert.deepEqual(result.unprovenClaims.map((c) => c.split(' — ')[0]), ['Go', 'Rust']);
+  assert.equal(result.alignmentScore, 67);
+  assert.deepEqual(matchClaimsToGitHub([], repos), { provenClaims: [], unprovenClaims: [], alignmentScore: 0 });
 });

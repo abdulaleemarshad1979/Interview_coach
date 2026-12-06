@@ -54,9 +54,12 @@ export async function buildPortalLoginForm(html: string, rollNo: string, passwor
   return { action: new URL(form.attr('action') || portalUrl(portal), portalUrl(portal)).href, body: fields.toString() };
 }
 
-function assertPortalUrl(url: string, portal: CollegePortal) {
+function assertPortalUrl(url: string, portal: CollegePortal, method = 'GET') {
   const parsed = new URL(url);
-  if (parsed.origin !== 'https://info.aec.edu.in' || !parsed.pathname.toLowerCase().startsWith(`/${portal}/`) || parsed.username || parsed.password) {
+  // Photos may live in a folder shared by AUS and ACET; every page and credential POST stays pinned to the selected portal.
+  const photoPath = method === 'GET' && /photo|\.(jpe?g|png|webp)$/i.test(parsed.pathname);
+  const pathAllowed = photoPath || parsed.pathname.toLowerCase().startsWith(`/${portal}/`);
+  if (parsed.origin !== 'https://info.aec.edu.in' || !pathAllowed || parsed.username || parsed.password) {
     throw new PortalError('PORTAL_REDIRECT_REJECTED', 'The college portal returned an unexpected redirect.');
   }
 }
@@ -68,9 +71,9 @@ export function createPortalClient(portal: CollegePortal, fetcher: typeof fetch 
     let url = initialUrl, method = init.method || 'GET', body = init.body;
     const headers = new Headers(init.headers);
     headers.set('User-Agent', 'InterviewCoach/1.0');
-    headers.set('Accept', 'text/html,application/json;q=0.9,*/*;q=0.8');
+    if (!headers.has('Accept')) headers.set('Accept', 'text/html,application/json;q=0.9,*/*;q=0.8');
     for (let redirects = 0; redirects <= 8; redirects++) {
-      assertPortalUrl(url, portal);
+      assertPortalUrl(url, portal, method);
       headers.delete('Cookie');
       if (cookies.size) headers.set('Cookie', [...cookies].map(([key, value]) => `${key}=${value}`).join('; '));
       try {
@@ -141,17 +144,21 @@ export function parsePortalProfileHtml(rawHtml: string, rollNo: string, portal: 
   const returnedRoll = values['roll no'] || values['roll number'] || values['rollno'];
   if (!name || (returnedRoll && returnedRoll.toUpperCase() !== rollNo)) throw new PortalError('PORTAL_PROFILE_INVALID', 'The college portal did not return the requested student profile.');
   // Broaden photo detection: match StudentPhotos/, student_photo, profile_pic, /Photo/ patterns.
-  const imgSrcs = $('img[src]').toArray().map(el => $(el).attr('src')!).filter(Boolean);
+  // AjaxPro returns JS-escaped markup, so src can arrive as \'http://…/x.jpg\' with literal quotes and backslashes.
+  const imgSrcs = $('img[src]').toArray().map(el => $(el).attr('src')!.trim().replace(/^[\\'"]+|[\\'"]+$/g, '')).filter(Boolean);
   const image = imgSrcs.find(src => /StudentPhotos\/|student.?photo|profile.?pic|\/Photo\//i.test(src))
     ?? imgSrcs.find(src => new RegExp(rollNo, 'i').test(src));  // fallback: image URL contains the roll number
   const profilePageBase = `https://info.aec.edu.in/${portal}/Academics/StudentProfile.aspx`;
-  const imageUrl = image ? (() => { try { return new URL(image, profilePageBase).href; } catch { return ''; } })() : '';
+  const imageUrl = image?.startsWith('data:image/') ? image
+    : image ? (() => { try { return new URL(image.trim().replace(/^http:\/\/info\.aec\.edu\.in\//i, 'https://info.aec.edu.in/'), profilePageBase).href; } catch { return ''; } })()
+    // No <img> in the profile markup: try the conventional per-portal photo path; cachePortalPhoto validates the bytes.
+    : `https://info.aec.edu.in/${portal}/student_photos/${encodeURIComponent(rollNo)}.jpg`;
   const totalCells = $('tr').filter((_, el) => $(el).children('td').first().text().trim().toUpperCase() === 'TOTAL').first().children('td');
   const attendanceValue = totalCells.length >= 4 ? parseFloat(totalCells.last().text()) : NaN;
   return { studentId: rollNo, portal, name, department: values.branch || values.department || '',
     classSection: values.section || values['class section'] || '', academicYear: values['academic year'] || '',
     ...(Number.isFinite(attendanceValue) && attendanceValue >= 0 && attendanceValue <= 100 ? { attendance: attendanceValue } : {}),
-    profileImage: imageUrl.startsWith('https://info.aec.edu.in/') ? imageUrl : '', isSynced: true };
+    profileImage: imageUrl.startsWith('https://info.aec.edu.in/') || imageUrl.startsWith('data:image/') ? imageUrl : '', isSynced: true };
 }
 
 export const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
@@ -165,11 +172,17 @@ export function validImage(mime: string, b: Buffer) {
 export async function cachePortalPhoto<T extends { profileImage: string }>(profile: T, request: (url: string) => Promise<{ status: number; bytes: Buffer; contentType: string }>): Promise<T & { profileImageSource?: string }> {
   if (!profile.profileImage) return profile;
   try {
-    const image = await request(profile.profileImage);
-    const mime = image.contentType.split(';')[0].toLowerCase();
-    if (image.status === 200 && image.bytes.length <= MAX_PHOTO_BYTES && validImage(mime, image.bytes)) {
-      return { ...profile, profileImageSource: profile.profileImage, profileImage: `data:${mime};base64,${image.bytes.toString('base64')}` };
+    const inline = profile.profileImage.match(/^data:image\/[a-z+.-]+;base64,([A-Za-z0-9+/=\s]+)$/i);
+    const image = inline ? { status: 200, bytes: Buffer.from(inline[1], 'base64') } : await request(profile.profileImage);
+    const b = image.bytes;
+    // Sniff the bytes: portals mislabel the Content-Type of photos.
+    const mime = ['image/jpeg', 'image/png', 'image/webp'].find(m => validImage(m, b)) ?? '';
+    if (image.status === 200 && b.length <= MAX_PHOTO_BYTES && mime) {
+      return { ...profile, ...(inline ? {} : { profileImageSource: profile.profileImage }), profileImage: `data:${mime};base64,${b.toString('base64')}` };
     }
+    console.warn('[college] Portal photo rejected', { status: image.status, bytes: b.length, inline: !!inline,
+      // Roll number redacted; the path shape is what diagnoses a wrong photo URL.
+      path: inline ? 'data:' : new URL(profile.profileImage).pathname.replace(/[A-Z0-9]{8,}/gi, '{roll}'), head: inline ? '' : b.subarray(0, 120).toString('utf8').replace(/\s+/g, ' ') });
   } catch { /* A photo outage must not reject an otherwise verified account. */ }
   return { ...profile, profileImage: '' };
 }
@@ -192,6 +205,8 @@ export async function loginToPortal(rollNo: string, password: string, portal: Co
   const loadProfile = async (withPhoto = true) => {
     const profilePage = await request(profileUrl); checkPortalResponse(profilePage, portal);
     const page = load(profilePage.body);
+    // Portals serve photos like a browser <img>: same-session cookies plus the profile page as Referer.
+    const photoRequest = (url: string) => request(url, { headers: { Referer: profileUrl, Accept: 'image/avif,image/webp,image/*,*/*;q=0.8' } });
     const ajaxSource = page('script[src]').toArray().map(el => page(el).attr('src')!).find(src => /\/ajax\/StudentProfile,.*\.ashx/i.test(src));
     let profile;
     if (!ajaxSource) profile = parsePortalProfileHtml(profilePage.body, rollNo, portal);
@@ -203,7 +218,7 @@ export async function loginToPortal(rollNo: string, password: string, portal: Co
       profile = parsePortalProfileHtml(response.body, rollNo, portal);
     }
     // Without the photo step the raw portal URL must not reach storage; blank keeps the already-stored photo.
-    return withPhoto ? cachePortalPhoto(profile, request) : { ...profile, profileImage: '' };
+    return withPhoto ? cachePortalPhoto(profile, photoRequest) : { ...profile, profileImage: '' };
   };
   return { loadProfile };
 }
