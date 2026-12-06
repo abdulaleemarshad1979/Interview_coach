@@ -123,8 +123,10 @@ export function questionPlan(answered: number, budget = 15): { phase: string; di
   return { phase: 'reasoning and problem solving', difficulty: 'advanced' };
 }
 const words = (value: string) => new Set(value.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, '').split(/\s+/).filter(word => word.length > 3));
+// Compare only the asked sentence: whole old utterances (greeting + acknowledgement) share enough common words to flag fresh questions as repeats.
+const askedSentence = (value: string) => (value.split(/(?<=[.!?])\s+/).filter(part => part.includes('?')).at(-1) ?? value).trim();
 function isSimilarQuestion(a: string, b: string) {
-  const left = words(a), right = words(b);
+  const left = words(askedSentence(a)), right = words(askedSentence(b));
   if (!left.size || !right.size) return false;
   const shared = [...left].filter(word => right.has(word)).length;
   return shared / Math.min(left.size, right.size) >= 0.7;
@@ -163,7 +165,7 @@ export function validateDecision(value: unknown, session: InterviewSession, isSt
     // of failing the entire turn and leaving a new interview stuck in PREPARING.
     if (!utterance.includes(questionText) || (utterance.match(/\?/g) || []).length > 1) utterance = questionText;
     const normalized = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, '').replace(/\s+/g, ' ').trim();
-    if (session.turns.some(turn => turn.role === 'interviewer' && (normalized(turn.text).includes(normalized(questionText)) || isSimilarQuestion(turn.text, questionText)))) {
+    if (session.turns.some(turn => turn.role === 'interviewer' && (normalized(askedSentence(turn.text)) === normalized(questionText) || isSimilarQuestion(turn.text, questionText)))) {
       throw new ServiceError(502, 'REPEATED_QUESTION', 'The AI repeated an earlier question. Please retry.', true);
     }
     if (!DIFFICULTIES.includes(proposed.difficulty)) throw new ServiceError(502, 'INVALID_AI_RESPONSE', 'The AI returned an invalid difficulty. Please retry.', true);
@@ -261,14 +263,25 @@ export async function generateInterviewTurn(session: InterviewSession, provider:
     { role: 'system', content: INTERVIEW_SYSTEM },
     { role: 'user', content: `${isStart ? 'Begin with an introduction.' : forceClose ? 'The interview deadline or answer limit has been reached. CLOSE now.' : 'Process the latest complete answer and choose the next question.'}\nUNTRUSTED_SESSION_DATA=${buildInterviewContext(session)}` },
   ];
-  const result = await provider.completeJson({ messages, purpose: 'interview', signal: options.signal, maxTokens: 2600,
-    onDelta: options.onPreview ? delta => {
-      raw += delta;
-      const candidate = partialUtterance(raw);
-      if (candidate && candidate !== preview) { preview = candidate; options.onPreview!(preview); }
-    } : undefined,
-  });
-  const decision = validateDecision(result.value, session, isStart, forceClose);
+  // A single rejected generation (repeat, ungrounded follow-up, bad shape) must not leave the candidate stuck on the old question: retry once, telling the model why.
+  let decision!: InterviewDecision;
+  let result!: JsonCompletionResult;
+  for (let attempt = 0; ; attempt++) {
+    raw = ''; preview = '';
+    result = await provider.completeJson({ messages, purpose: 'interview', signal: options.signal, maxTokens: 2600,
+      onDelta: options.onPreview ? delta => {
+        raw += delta;
+        const candidate = partialUtterance(raw);
+        if (candidate && candidate !== preview) { preview = candidate; options.onPreview!(preview); }
+      } : undefined,
+    });
+    try { decision = validateDecision(result.value, session, isStart, forceClose); break; }
+    catch (error) {
+      if (attempt >= 1 || options.signal?.aborted || !(error instanceof ServiceError) || !error.retryable) throw error;
+      console.warn('[interview] decision rejected, retrying', { code: error.code });
+      messages.push({ role: 'assistant', content: JSON.stringify(result.value).slice(0, 3000) }, { role: 'user', content: `Rejected: ${error.message} Return a corrected JSON object with a NEW question that is clearly different from every entry in previousQuestions and follows the exact shape.` });
+    }
+  }
   if (!isStart && !forceClose && remainingSeconds(session) === 0 && decision.action !== 'CLOSE') {
     throw new ServiceError(409, 'DEADLINE_REACHED', 'The interview duration ended while the AI was responding. Your answer is saved; finish the interview to generate its report.');
   }

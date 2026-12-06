@@ -36,6 +36,16 @@ test('a follow-up proposed during INTRODUCTION is accepted as a fresh question, 
   assert.equal(result.grounding, null);
 });
 
+test('a fresh question is not flagged as a repeat just because the old utterance was long', () => {
+  const session = fixture();
+  session.state = 'INTRODUCTION';
+  session.turns[0].text = 'Welcome to the interview, glad to have you here today and thanks for joining. What did you build with the Smart Drone Monitoring Platform?';
+  const next = { ...decision(), action: 'ASK', grounding: null, utterance: 'Thanks. How did you deploy the Smart Drone service for the platform?', question: { ...decision().question, text: 'How did you deploy the Smart Drone service for the platform?' } };
+  assert.doesNotThrow(() => validateDecision(next, session, false));
+  const same = { ...next, utterance: 'What did you build with the Smart Drone Monitoring Platform?', question: { ...next.question, text: 'What did you build with the Smart Drone Monitoring Platform?' } };
+  assert.throws(() => validateDecision(same, session, false), /repeated/);
+});
+
 function report(session: InterviewSession) {
   const evidence = [{ turnId: 'a1', quote: 'using JWT', explanation: 'Names the concrete token mechanism used.' }];
   return { summary: 'Transcript-based practice feedback.', dimensions: Object.fromEntries(INTERVIEW_DIMENSIONS.map(name => [name, { score: 70, feedback: 'Describe the security tradeoffs in more detail.', evidence }])), strengths: [{ text: 'Identifies a concrete mechanism.', evidence }], improvements: [{ text: 'Explain token security.', evidence }], practiceExercises: ['Explain how to revoke a stolen refresh token.'], limitations: ['Only one answer is available.'] };
