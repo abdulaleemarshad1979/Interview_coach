@@ -113,7 +113,12 @@ async function groqCompletion(options: JsonCompletionOptions): Promise<JsonCompl
     || process.env.GROQ_MODEL || 'openai/gpt-oss-120b';
   let streamed = false;
   const onDelta = options.onDelta && ((text: string) => { streamed = true; options.onDelta!(text); });
-  return withModelFallback(groqModelChain(primary), (model, isLast) => groqModelCompletion({ ...options, onDelta }, model, isLast), () => !streamed);
+  return withModelFallback(groqModelChain(primary), (model, isLast) => groqModelCompletion({ ...options, onDelta }, model, isLast).catch((error) => {
+    // Classification only (never payloads): lets "AI unavailable" be traced to rate limit, bad key, bad request or timeout.
+    const upstream = error as { status?: number; name?: string; code?: string; error?: { code?: string; type?: string } };
+    console.warn('[ai] Groq call failed', { model, purpose: options.purpose, status: upstream?.status, name: upstream?.name, code: upstream?.error?.code ?? upstream?.code ?? (error instanceof ServiceError ? error.code : undefined), type: upstream?.error?.type });
+    throw error;
+  }), () => !streamed);
 }
 
 async function groqModelCompletion(options: JsonCompletionOptions, model: string, isLast: boolean): Promise<JsonCompletionResult> {
@@ -131,7 +136,9 @@ async function groqModelCompletion(options: JsonCompletionOptions, model: string
   if (!options.onDelta) {
     const result = await groq.chat.completions.create({ ...params, stream: false }, requestOptions);
     if (result.choices[0]?.finish_reason === 'length') throw new ServiceError(502, 'INCOMPLETE_AI_RESPONSE', 'The AI response was cut off. Please retry.', true);
-    return { value: parseProviderJson(result.choices[0]?.message?.content || ''), usage: tokenUsage(result.usage), model, provider: 'groq' };
+    const content = result.choices[0]?.message?.content || '';
+    if (!content.trim()) console.warn('[ai] Groq returned empty content', { model, finish: result.choices[0]?.finish_reason, completionTokens: result.usage?.completion_tokens });
+    return { value: parseProviderJson(content), usage: tokenUsage(result.usage), model, provider: 'groq' };
   }
   const stream = await groq.chat.completions.create({ ...params, stream: true }, requestOptions);
   let raw = '';
