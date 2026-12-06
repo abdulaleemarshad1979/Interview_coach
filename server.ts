@@ -507,6 +507,8 @@ app.post("/api/voice/transcribe", requireAuth, async (req, res) => {
       const transcript = await getGroqClient().audio.transcriptions.create({
         file: new File([bytes], `speech.${ext}`, { type: mimeType }), model: process.env.GROQ_STT_MODEL || "whisper-large-v3-turbo",
         language: "en", response_format: "json", temperature: 0,
+        // Biases Whisper toward words students actually say, so "Uvicorn" is not heard as "Uricon".
+        prompt: "Technical interview about software projects: Python, FastAPI, Uvicorn, Docker, NGINX, Kubernetes, CUDA, PyTorch, TensorFlow, VGG19, CSRNet, WebSockets, React, Node.js, MongoDB, SQL, REST API, GitHub, CI/CD.",
       }, { timeout: 25000, maxRetries: 1 }); // stays inside the client's 45 s limit instead of 3 x 30 s
       res.setHeader("Cache-Control", "private, no-store");
       return res.json({ text: clean(transcript.text || ""), source: "groq" });

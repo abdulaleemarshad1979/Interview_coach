@@ -1,4 +1,4 @@
-import React, { useState, useEffect, lazy, Suspense } from "react";
+import React, { useState, useEffect, useRef, lazy, Suspense } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import Navbar from "./components/Navbar";
 import LandingPage from "./components/LandingPage";
@@ -41,7 +41,31 @@ function useSeo(view: string) {
 export default function App() {
   const [currentView, setCurrentView] = useState<string>(() => typeof window !== "undefined" && new URLSearchParams(window.location.search).has("meeting") ? "group-discussion" : "landing");
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [interviewKey, setInterviewKey] = useState(0); // remounts the interview page so "New interview" never shows the previous session
   useSeo(currentView);
+  // Keep browser history in step with the in-app view so Back/Forward move between pages instead of leaving the app.
+  const previousView = useRef(currentView);
+  useEffect(() => {
+    const state = window.history.state as { view?: string; sessionId?: string | null } | null;
+    const same = state?.view === currentView && (state?.sessionId ?? null) === activeSessionId;
+    const entry = { view: currentView, sessionId: activeSessionId };
+    if (!same) {
+      // Landing/login hand-offs replace the entry; real page changes add one.
+      const silent = ["landing", "login"].includes(previousView.current) || ["landing", "login"].includes(currentView);
+      if (silent || !state?.view) window.history.replaceState(entry, ""); else window.history.pushState(entry, "");
+    }
+    previousView.current = currentView;
+  }, [currentView, activeSessionId]);
+  useEffect(() => {
+    const onPop = (event: PopStateEvent) => {
+      const state = event.state as { view?: string; sessionId?: string | null } | null;
+      if (!state?.view || ["landing", "login"].includes(state.view)) return;
+      setActiveSessionId(state.sessionId ?? null);
+      setCurrentView(state.view);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
   // "Report" opens the newest completed interview (the legacy scorecard view is always empty now that
   // reports are generated per session); with none yet, show history so the next step is obvious.
   const openLatestReport = async () => {
@@ -55,7 +79,7 @@ export default function App() {
   };
   const navigate = (view: string) => {
     if (view === "report") { void openLatestReport(); return; }
-    if (view === "interview") setActiveSessionId(null);
+    if (view === "interview") { setActiveSessionId(null); setInterviewKey(key => key + 1); }
     setCurrentView(view);
   };
   const [studentProfile, setStudentProfile] = useState<StudentProfile | null>(null);
@@ -719,6 +743,7 @@ export default function App() {
       case "interview":
         return studentProfile ? (
           <AdaptiveInterviewPage
+            key={`${activeSessionId ?? "new"}-${interviewKey}`}
             studentProfile={studentProfile}
             analysisResult={analysisResult}
             sessionId={activeSessionId}

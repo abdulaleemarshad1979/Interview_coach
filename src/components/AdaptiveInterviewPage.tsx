@@ -56,6 +56,7 @@ export default function AdaptiveInterviewPage({ studentProfile, analysisResult, 
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [deviceId, setDeviceId] = useState('');
   const [speaking, setSpeaking] = useState(false);
+  const [voiceLoading, setVoiceLoading] = useState(false);
   const [autoSpeak, setAutoSpeak] = useState(true);
   const [retry, setRetry] = useState<PendingAction | null>(null);
   const activeSession = useRef<InterviewSession | null>(null);
@@ -108,9 +109,9 @@ export default function AdaptiveInterviewPage({ studentProfile, analysisResult, 
   };
   const updateVoice = (value: Partial<VoiceOptions>) => { setVoiceOptions({ ...voice, ...value }); setVoice(getVoiceOptions()); };
   const say = async (text: string) => {
-    stopNaturalSpeech(); setError('');
+    stopNaturalSpeech(); setError(''); setVoiceLoading(true);
     try {
-      const result = await speakNaturalAI(text, () => alive.current && setSpeaking(true), () => alive.current && setSpeaking(false), { ...voice, allowBrowserFallback: true });
+      const result = await speakNaturalAI(text, () => { if (alive.current) { setVoiceLoading(false); setSpeaking(true); } }, () => alive.current && setSpeaking(false), { ...voice, allowBrowserFallback: true });
       if (result.status === 'failed') throw new Error(result.error || 'Playback unavailable');
     }
     catch (failure) {
@@ -121,7 +122,7 @@ export default function AdaptiveInterviewPage({ studentProfile, analysisResult, 
         if (alive.current) setError(`Voice playback failed: ${(failure as Error).message.replace(/[.\s]+$/, '')}. The question is shown on screen and you can answer now; use Replay question to retry audio.`);
       }
     }
-    finally { if (alive.current) setSpeaking(false); }
+    finally { if (alive.current) { setSpeaking(false); setVoiceLoading(false); } }
   };
   useEffect(() => {
     const latest = session?.turns.filter(turn => turn.role === 'interviewer').at(-1);
@@ -215,15 +216,16 @@ export default function AdaptiveInterviewPage({ studentProfile, analysisResult, 
       <div className="coach-room-grid"><section className="coach-panel coach-question"><p className="coach-eyebrow">Your interviewer</p><h2>{currentUtterance || 'Ready when you are'}</h2>
         {session.currentQuestion?.groundedIn && <p className="coach-muted">Following up on your answer: “{session.currentQuestion.groundedIn}”</p>}
         {(busy || session.isProcessing) && <div className="coach-notice" role="status"><p>{status || 'Preparing the next turn…'}</p>{preview && <p className="coach-preview">{preview}</p>}<button className="coach-button" onClick={() => void cancelRequest()}>Cancel request</button></div>}
-        <div className="coach-actions"><button className="coach-button" disabled={!currentUtterance || busy || recording} onClick={() => speaking ? (stopNaturalSpeech(), setSpeaking(false)) : (primeSpeech(), void say(currentUtterance))}>{speaking ? <VolumeX size={17} /> : <Volume2 size={17} />}{speaking ? 'Stop voice' : 'Replay question'}</button>
+        <div className="coach-actions"><button className="coach-button" disabled={!currentUtterance || busy || recording || voiceLoading} onClick={() => speaking ? (stopNaturalSpeech(), setSpeaking(false)) : (primeSpeech(), void say(currentUtterance))}>{speaking ? <VolumeX size={17} /> : <Volume2 size={17} />}{speaking ? 'Stop voice' : voiceLoading ? 'Loading voice…' : 'Replay question'}</button>
           <label className="coach-inline-label"><input type="checkbox" checked={autoSpeak} onChange={event => { setAutoSpeak(event.target.checked); if (!event.target.checked) { stopNaturalSpeech(); setSpeaking(false); } }} />Speak new questions</label></div>
       </section><section className="coach-panel"><p className="coach-eyebrow">Your response</p><h2>Take a moment, then answer</h2>
         <div className="coach-actions"><button className="coach-button" disabled={busy || (!recording && !canAnswer)} onClick={() => recording ? void endRecording() : void beginRecording()}>{recording ? <Square size={17} /> : <Mic size={17} />}{recording ? 'Stop and transcribe' : 'Record answer'}</button>{recording && <span role="status">{captureInfo.speaking ? 'Speech detected' : 'Listening'} · {Math.floor(captureInfo.durationMs / 1000)}s</span>}</div>
         {recording && <><progress aria-label="Microphone activity" max={1} value={captureInfo.level} />{captureInfo.silenceMs > 1800 && <p className="coach-muted">Take your time. Stop recording when your answer is complete.</p>}</>}
         {devices.length > 0 && <label>Microphone<select disabled={recording} value={deviceId} onChange={event => setDeviceId(event.target.value)}><option value="">System default</option>{devices.map(device => <option key={device.deviceId} value={device.deviceId}>{device.label || 'Microphone'}</option>)}</select></label>}
         {!recording && untranscribedAudio && !busy && <button className="coach-button" onClick={() => void endRecording()}>Transcribe saved recording</button>}
-        <div aria-live="polite"><strong>Your transcribed answer</strong><p className="coach-muted">{answer || 'Record your answer. The transcript appears here for you to review before sending.'}</p></div>
-        <p className="coach-muted">Answers are spoken, not typed. Only the answer you submit is evaluated. Turn your camera on to include eye contact and presence in your delivery score; no emotion or personality is inferred.</p>
+        <div><label htmlFor="answer-transcript"><strong>Your transcribed answer</strong></label>
+          <textarea id="answer-transcript" className="coach-input" rows={5} value={answer} disabled={busy || recording || Boolean(session.pendingAnswer)} onChange={event => setAnswer(event.target.value)} placeholder="Record your answer. The transcript appears here so you can fix any misheard words before sending." style={{ width: '100%' }} /></div>
+        <p className="coach-muted">Answers are spoken; fix any misheard words in the transcript before sending. Only the answer you submit is evaluated. Turn your camera on to include eye contact and presence in your delivery score; no emotion or personality is inferred.</p>
         <div className="coach-actions"><button className="coach-button primary" disabled={busy || recording || !canAnswer || !answer.trim() || Boolean(session.pendingAnswer)} onClick={() => void run({ action: 'messages', requestId: crypto.randomUUID(), questionId: session.currentQuestion!.id, text: answer.trim(), delivery: deliverySnapshot() })}>Send answer</button>
           <button className="coach-button" disabled={busy || recording || session.isProcessing || session.turns.every(turn => turn.role !== 'candidate')} onClick={() => void run({ action: 'complete', requestId: crypto.randomUUID() })}>Finish & get report</button>
           {session.state === 'PREPARING' && <button className="coach-button primary" disabled={busy} onClick={() => void run({ action: 'start', requestId: retry?.requestId || crypto.randomUUID() })}>Begin questions</button>}</div>

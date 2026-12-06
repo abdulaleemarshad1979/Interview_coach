@@ -251,6 +251,7 @@ async function transcribe(options: TranscriptionOptions): Promise<{ text: string
     const result = await withModelFallback(models, async (model, isLast) => groqClient().audio.transcriptions.create({
       file: await toFile(options.audio, `speech.${ext}`, { type: options.mimeType }),
       model, language: 'en', response_format: 'json', temperature: 0,
+      prompt: 'Technical interview about software projects: Python, FastAPI, Uvicorn, Docker, NGINX, Kubernetes, CUDA, PyTorch, TensorFlow, VGG19, CSRNet, WebSockets, React, Node.js, MongoDB, SQL, REST API, GitHub, CI/CD.',
     }, { signal, timeout: 30000, maxRetries: isLast ? 2 : 1 }));
     return { text: String(result.text || '').slice(0, 24000), source: 'groq' };
   }

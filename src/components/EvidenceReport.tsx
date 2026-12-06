@@ -14,7 +14,7 @@ export default function EvidenceReport({ report, turns = [] }: { report: Intervi
     <p>{report.summary}</p>
     <p className="coach-muted">Scores describe this transcript against the stated criteria. They do not assess personality, honesty, or psychological traits.</p>
     <div className="coach-report-grid">{Object.entries(report.dimensions).map(([key, value]) => <article className="coach-panel" key={key}>
-      <div className="coach-heading"><h2>{titles[key] || key}</h2><strong>{value.score === null ? 'Not assessed' : `${value.score}/100`}</strong></div>
+      <div className="coach-heading"><h2>{titles[key] || key}</h2><strong>{value.score === null ? 'Not scored: no quote could be verified' : `${value.score}/100`}</strong></div>
       <p>{value.feedback}</p>{value.evidence.map((e, index) => <blockquote key={`${e.turnId}-${index}`}><p>“{e.quote}”</p><small>{e.explanation}</small></blockquote>)}
     </article>)}</div>
     {report.delivery && <article className="coach-panel" aria-labelledby="delivery-heading">

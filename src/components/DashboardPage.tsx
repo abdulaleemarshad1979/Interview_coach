@@ -111,7 +111,7 @@ export default function DashboardPage({ studentProfile, scorecard, analysisResul
           id="btn-trigger-analysis"
         >
           <Play className="w-4 h-4 fill-brand-bg text-brand-bg" />
-          <span>Launch Mock Pipeline</span>
+          <span>Analyze Resume & GitHub</span>
         </button>
       </div>
 
@@ -312,16 +312,16 @@ export default function DashboardPage({ studentProfile, scorecard, analysisResul
                 <Activity className="w-6 h-6 text-brand-primary" />
               </div>
               <div className="space-y-2">
-                <h3 className="text-lg font-display font-semibold text-white">No Mock Interviews Logged</h3>
+                <h3 className="text-lg font-display font-semibold text-white">No completed interviews yet</h3>
                 <p className="text-gray-400 text-sm max-w-md mx-auto leading-relaxed">
-                  Your preparation pipeline is empty. Submit your GitHub repository list and upload your resume PDF to let the AI build an adaptive mock technical interview.
+                  No completed interview with a report yet. Start a mock interview now, or analyse your resume and GitHub first so the questions are built around your own projects.
                 </p>
               </div>
               <button
-                onClick={() => onNavigate("analyze")}
+                onClick={() => onNavigate("interview")}
                 className="px-6 py-3 bg-white/5 hover:bg-white/10 text-white font-medium text-sm rounded-xl transition-all inline-flex items-center space-x-2 border border-white/5 cursor-pointer"
               >
-                <span>Setup Your Profile</span>
+                <span>Start a mock interview</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
