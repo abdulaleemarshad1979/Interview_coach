@@ -20,3 +20,6 @@ docs/benchmark-results/
 # local voice runtime
 local-voice/.venv/
 local-voice/models/
+
+# Mithi browser voice assets (fetched by scripts/fetch-mithi.mjs)
+public/mithi/

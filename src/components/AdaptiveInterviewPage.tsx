@@ -4,7 +4,7 @@ import { apiFetch } from '../lib/api';
 import { mutateInterview, readApiJson } from '../lib/interviewClient';
 import type { InterviewConfig, InterviewSession } from '../lib/interviewTypes';
 import type { FullAnalysisResult, StudentProfile } from '../types';
-import { getVoiceOptions, setVoiceOptions, speakNaturalAI, stopNaturalSpeech, type VoiceOptions } from '../lib/naturalVoice';
+import { getVoiceOptions, preloadNaturalVoice, setVoiceOptions, speakNaturalAI, stopNaturalSpeech, type VoiceOptions } from '../lib/naturalVoice';
 import { MicrophoneCapture, listMicrophoneDevices, transcribeRecordedSpeech } from '../lib/speechCapture';
 import type { DeliveryMetrics } from '../lib/interviewTypes';
 import type { CameraSample } from './CameraObserver';
@@ -33,6 +33,7 @@ interface Props { studentProfile: StudentProfile; analysisResult: FullAnalysisRe
 type PendingAction = { action: 'start' | 'messages' | 'complete'; requestId: string; questionId?: string; text?: string; delivery?: DeliveryMetrics };
 
 export default function AdaptiveInterviewPage({ studentProfile, analysisResult, sessionId, onNavigate }: Props) {
+  useEffect(() => { preloadNaturalVoice(); }, []); // download the voice while the student configures the interview
   const [config, setConfig] = useState<InterviewConfig>({
     mode: 'technical', targetRole: studentProfile.assignedCompanyDrive?.roleTitle || 'Software engineer',
     experienceLevel: 'student', technicalDomain: studentProfile.assignedInterviewTopic || studentProfile.department || 'Software engineering',

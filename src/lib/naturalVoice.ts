@@ -3,7 +3,7 @@ import { apiFetch } from "./api";
 import { chunkSpeech } from "./speechChunks";
 
 export type FemaleVoice = "Jade-PlayAI" | "Aaliyah-PlayAI" | "Constance-PlayAI" | "Fritz-PlayAI";
-export type VoiceProviderId = "groq" | "browser";
+export type VoiceProviderId = "mithi" | "groq" | "browser";
 export const FEMALE_VOICE_PROFILES = [
   { id: "Jade-PlayAI", label: "Jade" },
   { id: "Aaliyah-PlayAI", label: "Aaliyah" },
@@ -48,15 +48,15 @@ export type VoiceAudioPlayer = (
   audio: VoiceAudio, options: VoiceOptions, signal: AbortSignal, onStart: () => void,
 ) => Promise<void>;
 
-const OPTION_KEY = "interview_voice_options_v1";
-const DEFAULT_OPTIONS: VoiceOptions = { voice: "Jade-PlayAI", rate: 1, provider: "groq", allowBrowserFallback: true };
+const OPTION_KEY = "interview_voice_options_v2";
+const DEFAULT_OPTIONS: VoiceOptions = { voice: "Jade-PlayAI", rate: 1, provider: "mithi", allowBrowserFallback: true };
 let memoryOptions = { ...DEFAULT_OPTIONS };
 
 function normalizeOptions(value: Partial<VoiceOptions>, previous = DEFAULT_OPTIONS): VoiceOptions {
   return {
     voice: FEMALE_VOICE_PROFILES.some(voice => voice.id === value.voice) ? value.voice! : previous.voice,
     rate: Number.isFinite(value.rate) ? Math.max(0.85, Math.min(1.15, value.rate!)) : previous.rate,
-    provider: value.provider === "groq" || value.provider === "browser" ? value.provider : previous.provider,
+    provider: value.provider === "mithi" || value.provider === "groq" || value.provider === "browser" ? value.provider : previous.provider,
     allowBrowserFallback: typeof value.allowBrowserFallback === "boolean" ? value.allowBrowserFallback : previous.allowBrowserFallback,
   };
 }
@@ -139,6 +139,91 @@ const groqProvider: VoiceSynthesisProvider = {
       }
     }
     throw new VoiceServiceError("Speech generation failed.");
+  },
+};
+
+// --- Mithi Tiny: runs in the student's browser (ONNX + WebAssembly), so the server pays nothing and capacity grows with users. ---
+const MITHI_BASE = "/mithi/";
+interface MithiRuntime { worker: Worker; ready: Promise<void>; }
+let mithiRuntime: MithiRuntime | null = null;
+let mithiUnavailable = false;
+let mithiRequestId = 0;
+let mithiQueue: Promise<unknown> = Promise.resolve();
+
+function mithiSupported(): boolean {
+  if (mithiUnavailable || typeof window === "undefined" || typeof Worker === "undefined" || typeof WebAssembly === "undefined") return false;
+  return !(navigator as any).connection?.saveData;
+}
+
+/** Starts downloading and warming the model (about 25 MB, then cached by the browser). Safe to call repeatedly. */
+export function preloadNaturalVoice(): void {
+  if (!mithiSupported() || mithiRuntime) return;
+  try {
+    const worker = new Worker(`${MITHI_BASE}worker.mjs`, { type: "module" });
+    const ready = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("Mithi voice took too long to load.")), 180000);
+      worker.addEventListener("message", function onReady(event: MessageEvent) {
+        if (event.data?.type === "ready") { clearTimeout(timer); worker.removeEventListener("message", onReady); resolve(); }
+        else if (event.data?.type === "error" && event.data.id === undefined) { clearTimeout(timer); reject(new Error(String(event.data.message))); }
+      });
+      worker.addEventListener("error", () => { clearTimeout(timer); reject(new Error("Mithi voice failed to start.")); });
+    });
+    ready.catch(() => { mithiUnavailable = true; worker.terminate(); mithiRuntime = null; });
+    worker.postMessage({ type: "init", base: MITHI_BASE, threads: Math.min(4, navigator.hardwareConcurrency || 2), frontend: true });
+    mithiRuntime = { worker, ready };
+  } catch { mithiUnavailable = true; }
+}
+
+function wavFromChunks(chunks: Float32Array[]): Blob {
+  const length = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+  const buffer = new ArrayBuffer(44 + length * 2);
+  const view = new DataView(buffer);
+  const text = (offset: number, value: string) => { for (let i = 0; i < value.length; i++) view.setUint8(offset + i, value.charCodeAt(i)); };
+  text(0, "RIFF"); view.setUint32(4, 36 + length * 2, true); text(8, "WAVE"); text(12, "fmt ");
+  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, 24000, true); view.setUint32(28, 48000, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  text(36, "data"); view.setUint32(40, length * 2, true);
+  let offset = 44;
+  for (const chunk of chunks) for (let i = 0; i < chunk.length; i++, offset += 2) view.setInt16(offset, Math.max(-1, Math.min(1, chunk[i])) * 0x7fff, true);
+  return new Blob([buffer], { type: "audio/wav" });
+}
+
+const mithiProvider: VoiceSynthesisProvider = {
+  id: "mithi",
+  async synthesize(text, options, signal) {
+    requireActive(signal);
+    preloadNaturalVoice();
+    if (!mithiRuntime) throw new VoiceServiceError("Natural voice is not available on this device.");
+    const runtime = mithiRuntime;
+    // Not loaded yet: do not make the candidate wait; the server voice speaks this line while loading continues.
+    const loaded = await Promise.race([runtime.ready.then(() => true), new Promise<boolean>(resolve => setTimeout(() => resolve(false), 2500))]);
+    requireActive(signal);
+    if (!loaded) throw new VoiceServiceError("Natural voice is still loading.");
+    const run = async (): Promise<VoiceAudio> => {
+      requireActive(signal);
+      const id = ++mithiRequestId;
+      const voice = options.voice === "Fritz-PlayAI" ? "satvik" : "charvi";
+      return new Promise<VoiceAudio>((resolve, reject) => {
+        const chunks: Float32Array[] = [];
+        const timeout = setTimeout(() => fail(new VoiceServiceError("Natural voice timed out.")), 30000);
+        const onMessage = (event: MessageEvent) => {
+          const message = event.data;
+          if (message?.id !== id) return;
+          if (message.type === "chunk") chunks.push(message.audio);
+          else if (message.type === "done") finish(() => chunks.length ? resolve({ kind: "audio", blob: wavFromChunks(chunks) }) : reject(new VoiceServiceError("Natural voice produced no audio.")));
+          else if (message.type === "error") fail(new VoiceServiceError(String(message.message)));
+        };
+        const onAbort = () => { runtime.worker.postMessage({ type: "stop" }); finish(() => reject(abortError())); };
+        const finish = (settle: () => void) => { clearTimeout(timeout); runtime.worker.removeEventListener("message", onMessage); signal.removeEventListener("abort", onAbort); settle(); };
+        const fail = (error: Error) => finish(() => reject(error));
+        runtime.worker.addEventListener("message", onMessage);
+        signal.addEventListener("abort", onAbort, { once: true });
+        runtime.worker.postMessage({ type: "synth", id, text, lang: "en", voice, opts: { speed: 1 } });
+      });
+    };
+    const result = mithiQueue.then(run, run); // the single worker handles one line at a time
+    mithiQueue = result.catch(() => {});
+    return result;
   },
 };
 
@@ -238,10 +323,10 @@ export class VoicePlaybackEngine {
   private queue: SpeechJob[] = [];
   private active: SpeechJob | null = null;
   private listeners = new Set<(state: VoicePlaybackState) => void>();
-  private state: VoicePlaybackState = { status: "idle", provider: "groq", voice: "Jade-PlayAI", queued: 0, completedChunks: 0, totalChunks: 0, fallback: false };
+  private state: VoicePlaybackState = { status: "idle", provider: "mithi", voice: "Jade-PlayAI", queued: 0, completedChunks: 0, totalChunks: 0, fallback: false };
 
   constructor(
-    providers: VoiceSynthesisProvider[] = [groqProvider, browserProvider],
+    providers: VoiceSynthesisProvider[] = [mithiProvider, groqProvider, browserProvider],
     private play: VoiceAudioPlayer = playVoiceAudio,
     private now: () => number = () => performance.now(),
   ) { this.providers = new Map(providers.map(provider => [provider.id, provider])); }
@@ -320,14 +405,16 @@ export class VoicePlaybackEngine {
         const start = this.now();
         try {
           let sound: VoiceAudio;
-          try { sound = await provider!.synthesize(part, job.options, signal); }
-          catch (error) {
-            requireActive(signal);
-            if (provider!.id !== "groq" || !job.options.allowBrowserFallback) throw error;
-            const fallback = this.providers.get("browser");
-            if (!fallback) throw error;
-            provider = fallback;
-            sound = await provider.synthesize(part, job.options, signal);
+          // Fallback order: in-browser Mithi -> server voice -> device voice (only when the user allows it).
+          for (;;) {
+            try { sound = await provider!.synthesize(part, job.options, signal); break; }
+            catch (error) {
+              requireActive(signal);
+              const nextId = provider!.id === "mithi" ? "groq" : provider!.id === "groq" && job.options.allowBrowserFallback ? "browser" : null;
+              const fallback = nextId ? this.providers.get(nextId) : undefined;
+              if (!fallback) throw error;
+              provider = fallback;
+            }
           }
           requireActive(signal);
           job.result.synthesisLatencyMs.push(Math.max(0, this.now() - start));

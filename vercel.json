@@ -5,6 +5,6 @@
   "installCommand": "npm ci",
   "rewrites": [
     { "source": "/api/photo/:key", "destination": "https://interview-coach-api-hfxc.onrender.com/api/photo/:key" },
-    { "source": "/((?!api/|assets/|vision/|branding/).*)", "destination": "/index.html" }
+    { "source": "/((?!api/|assets/|vision/|branding/|mithi/).*)", "destination": "/index.html" }
   ]
 }
