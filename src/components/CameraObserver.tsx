@@ -172,9 +172,8 @@ export default function CameraObserver({ compact = false, title, subtitle, onSam
   const zoomModeRef = useRef<ZoomMode>('auto');
   zoomModeRef.current = zoomMode;
 
-  const [showMesh, setShowMesh] = useState(true);
-  const showMeshRef = useRef(true);
-  showMeshRef.current = showMesh;
+  // Face tracking runs in the background for framing guidance; the landmark mesh is never drawn over the candidate.
+  const showMeshRef = useRef(false);
 
   const [transform, setTransform] = useState({ scale: 1.0, originX: 50, originY: 50, shiftY: 0 });
   const [faceMetrics, setFaceMetrics] = useState({
@@ -467,16 +466,6 @@ export default function CameraObserver({ compact = false, title, subtitle, onSam
               </button>
             </div>
           </div>
-
-          <button
-            type="button"
-            className={`coach-mesh-toggle ${showMesh ? 'active' : ''}`}
-            onClick={() => setShowMesh(!showMesh)}
-            title={showMesh ? 'Hide landmark mesh overlay' : 'Show landmark mesh overlay'}
-          >
-            {showMesh ? <Eye size={13} /> : <EyeOff size={13} />}
-            <span>{showMesh ? 'Mesh on' : 'Mesh off'}</span>
-          </button>
         </div>
       )}
 

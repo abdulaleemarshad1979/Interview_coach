@@ -16,9 +16,20 @@ Production `LIVEKIT_URL` must use `wss://`. LiveKit API credentials stay server-
 6. Deploy the reviewed branch through the existing platform. In Docker, the app binds `0.0.0.0:3000`, runs as the non-root node user and uses Node 22. Run `docker build` locally before a release. The app health endpoint is liveness, not proof of working AI or media.
 7. Verify login, resume analysis, a complete spoken interview and evidence report, waiting/admission/passcode authorization, four consenting participants from separate networks, STT attribution, report generation, deletion, and network interruption recovery.
 
-## Vercel
+## Split deployment: Vercel (frontend) + Render (backend) + Supabase/MongoDB (data)
 
-Vercel runs the bundled Express entrypoint in `api/index.cjs` and serves the frontend from `dist/client`. Importing raw `server.ts` in a Vercel Function fails at runtime on extensionless backend imports. The SFU uses LiveKit's independent signaling/media service rather than Vercel WebSocket upgrades. Validate function timeouts, SSE streaming and response limits for the selected plan; increase function duration only within plan limits. Long transcription/evaluation requests can exceed platform budgets and must surface retryable errors without invented scores. MongoDB must permit the platform's network access.
+Order matters: the frontend needs the backend URL at build time.
+
+1. **Render**: create a Blueprint from `render.yaml` (Singapore). It makes `interview-coach-api` (Express, `npm start`) and a private `interview-coach-voice` service (Mithi Tiny, CPU). Fill the `sync: false` secrets: `APP_URL`, `ALLOWED_ORIGINS` (your Vercel URL), `MONGODB_URI`, `GROQ_API_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, LiveKit keys, staff emails. The free tier sleeps after 15 minutes idle (30-60 s cold start); use Starter or above for students. Build `local-voice/Dockerfile` locally once (`docker build -f local-voice/Dockerfile local-voice`); it has not been built in CI.
+2. **Vercel**: set `VITE_API_BASE_URL=https://<your-render-service>.onrender.com` (build-time), then deploy. `vercel.json` now builds only the static client and rewrites SPA routes; `/api/photo/*` is proxied to Render because `<img>` tags cannot send tokens. Update the destination host in `vercel.json` if your Render service name differs.
+3. **Supabase**: apply `supabase/migrations/0001_interview_coach.sql`, then set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` on Render. Interviews, reports and the GitHub cache then live in Supabase. Users, sessions, profiles and meetings remain on MongoDB until a separate migration.
+4. Rollback: re-deploy the previous Vercel build and Render commit; no destructive database changes are involved.
+
+The browser calls Render directly with a bearer token; CORS is allowed only for `APP_URL`/`ALLOWED_ORIGINS`. Single-origin hosting (Docker, one Express process) still works with `VITE_API_BASE_URL` empty.
+
+### Voice
+
+`LOCAL_TTS_URL` points at `local-voice/tts_server.py` (Mithi Tiny, voice `charvi`). `/api/voice/synthesize` uses it first and falls back to Groq TTS only when it is down. Speech-to-text uses Groq Whisper, then `LOCAL_STT_URL` (faster-whisper) if Groq fails. Locally: `cd local-voice && uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requirements.txt`, `hf download Oomni/mithi-tiny --local-dir models/mithi-tiny`, then `.venv/bin/python tts_server.py --port 8091`. Python 3.13+ is not supported by Mithi's phonemizer dependencies.
 
 ## Retention and rollback
 

@@ -1,0 +1,40 @@
+# Render Blueprint: backend API + Mithi Tiny voice. Frontend lives on Vercel, database on Supabase/MongoDB.
+# Singapore keeps the API close to the Indian college ERP and to students (login makes several round trips to the ERP).
+# Free web services sleep after 15 min idle (30-60 s cold start): use "starter" or above for a live deployment.
+services:
+  - type: web
+    name: interview-coach-api
+    runtime: node
+    region: singapore
+    plan: starter
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - { key: NODE_VERSION, value: 22.22.0 }
+      - { key: NODE_ENV, value: production }
+      - { key: TRUST_PROXY_HOPS, value: "1" }
+      - { key: APP_URL, sync: false }              # https://interviewcoach-hub.vercel.app
+      - { key: ALLOWED_ORIGINS, sync: false }      # same value as APP_URL (plus any custom domain)
+      - { key: MONGODB_URI, sync: false }
+      - { key: GITHUB_TOKEN, sync: false }         # raises GitHub's 60/h anonymous limit; resume analysis makes ~19 calls
+      - { key: GROQ_API_KEY, sync: false }
+      - { key: SUPABASE_URL, sync: false }
+      - { key: SUPABASE_SERVICE_ROLE_KEY, sync: false }
+      - { key: LIVEKIT_URL, sync: false }
+      - { key: LIVEKIT_API_KEY, sync: false }
+      - { key: LIVEKIT_API_SECRET, sync: false }
+      - { key: ADMIN_EMAILS, sync: false }
+      - { key: FACULTY_EMAILS, sync: false }
+      - { key: LOCAL_TTS_URL, value: http://interview-coach-voice:10000/speak }
+      - { key: AI_MAX_CONCURRENT_REQUESTS, value: "12" }
+  - type: pserv
+    name: interview-coach-voice
+    runtime: docker
+    region: singapore
+    plan: starter
+    dockerfilePath: ./local-voice/Dockerfile
+    dockerContext: ./local-voice
+    envVars:
+      - { key: PORT, value: "10000" }

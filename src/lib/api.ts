@@ -1,4 +1,7 @@
 
+// Split deploy: the frontend (Vercel) calls the backend (Render) directly. Empty means same-origin.
+const API_BASE = String((import.meta as any).env?.VITE_API_BASE_URL || "").replace(/\/+$/, "");
+
 export function getApiUrl(path: string): string {
   const cleanPath = path.startsWith("/") ? path : `/${path}`;
   if (typeof window !== "undefined" && window.location.pathname.includes("/proxy/")) {
@@ -7,7 +10,7 @@ export function getApiUrl(path: string): string {
       return `${match[1]}${cleanPath}`;
     }
   }
-  return cleanPath;
+  return `${API_BASE}${cleanPath}`;
 }
 
 export function getWsUrl(path: string): string {

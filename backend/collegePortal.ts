@@ -1,40 +1,8 @@
 import crypto from 'node:crypto';
 import { load } from 'cheerio';
 
-// ---------------------------------------------------------------------------
-// Cloudflare Turnstile solver via 2captcha (opt-in).
-// Set TWOCAPTCHA_API_KEY in your environment to enable automated AUS login.
-// Sign up at https://2captcha.com — $3 credit handles thousands of solves.
-// ---------------------------------------------------------------------------
-async function solveTurnstile(sitekey: string, pageUrl: string): Promise<string | null> {
-  const apiKey = process.env.TWOCAPTCHA_API_KEY;
-  if (!apiKey) return null;
-  try {
-    const createRes = await fetch('https://api.2captcha.com/createTask', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ clientKey: apiKey, task: { type: 'TurnstileTaskProxyless', websiteURL: pageUrl, websiteKey: sitekey } }),
-      signal: AbortSignal.timeout(15000),
-    });
-    const { taskId, status: createStatus } = await createRes.json() as any;
-    if (createStatus !== 'ready' && !taskId) return null;
-    // Poll up to 60 s (Turnstile typically solves in 5–15 s)
-    for (let i = 0; i < 20; i++) {
-      await new Promise(r => setTimeout(r, 3000));
-      const pollRes = await fetch('https://api.2captcha.com/getTaskResult', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ clientKey: apiKey, taskId }),
-        signal: AbortSignal.timeout(10000),
-      });
-      const { status, solution } = await pollRes.json() as any;
-      if (status === 'ready') return solution?.token ?? null;
-    }
-  } catch { /* fall through */ }
-  return null;
-}
-
 export type CollegePortal = 'acet' | 'aus';
+export const AUS_UNSUPPORTED = 'AUS sign-in is not available here because the AUS portal requires browser verification. Open the official AUS portal, or contact your faculty coordinator.';
 export class PortalError extends Error {
   constructor(public code: string, message: string, public status = 502) { super(message); }
 }
@@ -57,7 +25,7 @@ export function encryptPortalPassword(password: string) {
 
 export function portalUrl(portal: CollegePortal) { return `https://info.aec.edu.in/${portal}/default.aspx`; }
 
-export async function buildPortalLoginForm(html: string, rollNo: string, password: string, portal: CollegePortal, pageUrl = '') {
+export async function buildPortalLoginForm(html: string, rollNo: string, password: string, portal: CollegePortal, _pageUrl = '') {
   const $ = load(html);
   const form = $('form').filter((_, el) => $(el).find(portal === 'acet' ? '[name="txtId2"]' : '[name="txtUserId"]').length > 0).first();
   if (!form.length) throw new PortalError('PORTAL_FORM_CHANGED', 'The college login page is unavailable or has changed. Please try again later.');
@@ -73,18 +41,9 @@ export async function buildPortalLoginForm(html: string, rollNo: string, passwor
   if (!form.find(`[name="${passwordField}"]`).length || !fields.has(hiddenPassword) || !fields.has('__VIEWSTATE')) {
     throw new PortalError('PORTAL_FORM_CHANGED', 'The college login form has changed. Please try again later.');
   }
-  // Turnstile is scoped to the official portal; solve it via 2captcha when configured.
+  // AUS is protected by Cloudflare Turnstile, which a server cannot satisfy for the user: no automated sign-in.
   if (form.find('[name="cf-turnstile-response"], .cf-turnstile').length && !fields.get('cf-turnstile-response')) {
-    const sitekey = form.find('.cf-turnstile').attr('data-sitekey') || '';
-    const token = sitekey && pageUrl ? await solveTurnstile(sitekey, pageUrl) : null;
-    if (!token) {
-      throw new PortalError(
-        'PORTAL_VERIFICATION_REQUIRED',
-        `${portal.toUpperCase()} requires CAPTCHA verification. Add a TWOCAPTCHA_API_KEY environment variable to enable automated login (sign up free at 2captcha.com).`,
-        503,
-      );
-    }
-    fields.set('cf-turnstile-response', token);
+    throw new PortalError('PORTAL_VERIFICATION_REQUIRED', AUS_UNSUPPORTED, 503);
   }
   const encrypted = encryptPortalPassword(password);
   fields.set(portal === 'acet' ? 'txtId2' : 'txtUserId', rollNo);
@@ -215,7 +174,8 @@ export async function cachePortalPhoto<T extends { profileImage: string }>(profi
   return { ...profile, profileImage: '' };
 }
 
-export async function verifyCollegePortal(rollNo: string, password: string, portal: CollegePortal, fetcher: typeof fetch = fetch) {
+/** Step 1: authenticate against the portal. Returns a loader so callers can answer returning users before the slow profile/photo steps. */
+export async function loginToPortal(rollNo: string, password: string, portal: CollegePortal, fetcher: typeof fetch = fetch) {
   const request = createPortalClient(portal, fetcher);
   const loginUrl = portalUrl(portal);
   const initial = await request(loginUrl);
@@ -229,13 +189,25 @@ export async function verifyCollegePortal(rollNo: string, password: string, port
   }
   const profileLink = $('a[href]').toArray().map(el => $(el).attr('href')!).find(href => /\/StudentProfile\.aspx/i.test(href));
   const profileUrl = new URL(profileLink || `/${portal}/Academics/StudentProfile.aspx?scrid=17`, dashboard.url).href;
-  const profilePage = await request(profileUrl); checkPortalResponse(profilePage, portal);
-  const page = load(profilePage.body);
-  const ajaxSource = page('script[src]').toArray().map(el => page(el).attr('src')!).find(src => /\/ajax\/StudentProfile,.*\.ashx/i.test(src));
-  if (!ajaxSource) return cachePortalPhoto(parsePortalProfileHtml(profilePage.body, rollNo, portal), request);
-  const ajaxUrl = new URL(ajaxSource, profileUrl); ajaxUrl.search = '?_method=ShowStudentProfileNew&_session=rw';
-  const response = await request(ajaxUrl.href, { method: 'POST', headers: { 'X-AjaxPro-Method': 'ShowStudentProfileNew', 'Content-Type': 'text/plain; charset=utf-8', Referer: profileUrl },
-    body: `RollNo=${encodeURIComponent(rollNo)}\r\nisImageDisplay=true` });
-  checkPortalResponse(response, portal);
-  return cachePortalPhoto(parsePortalProfileHtml(response.body, rollNo, portal), request);
+  const loadProfile = async (withPhoto = true) => {
+    const profilePage = await request(profileUrl); checkPortalResponse(profilePage, portal);
+    const page = load(profilePage.body);
+    const ajaxSource = page('script[src]').toArray().map(el => page(el).attr('src')!).find(src => /\/ajax\/StudentProfile,.*\.ashx/i.test(src));
+    let profile;
+    if (!ajaxSource) profile = parsePortalProfileHtml(profilePage.body, rollNo, portal);
+    else {
+      const ajaxUrl = new URL(ajaxSource, profileUrl); ajaxUrl.search = '?_method=ShowStudentProfileNew&_session=rw';
+      const response = await request(ajaxUrl.href, { method: 'POST', headers: { 'X-AjaxPro-Method': 'ShowStudentProfileNew', 'Content-Type': 'text/plain; charset=utf-8', Referer: profileUrl },
+        body: `RollNo=${encodeURIComponent(rollNo)}\r\nisImageDisplay=true` });
+      checkPortalResponse(response, portal);
+      profile = parsePortalProfileHtml(response.body, rollNo, portal);
+    }
+    // Without the photo step the raw portal URL must not reach storage; blank keeps the already-stored photo.
+    return withPhoto ? cachePortalPhoto(profile, request) : { ...profile, profileImage: '' };
+  };
+  return { loadProfile };
+}
+
+export async function verifyCollegePortal(rollNo: string, password: string, portal: CollegePortal, fetcher: typeof fetch = fetch) {
+  return (await loginToPortal(rollNo, password, portal, fetcher)).loadProfile();
 }

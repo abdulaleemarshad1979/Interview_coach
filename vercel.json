@@ -1,46 +1,10 @@
 {
-  "version": 2,
-  "builds": [
-    {
-      "src": "api/index.cjs",
-      "use": "@vercel/node"
-    },
-    {
-      "src": "package.json",
-      "use": "@vercel/static-build",
-      "config": {
-        "distDir": "dist/client"
-      }
-    }
-  ],
-  "routes": [
-    {
-      "src": "/api/(.*)",
-      "dest": "api/index.cjs"
-    },
-    {
-      "src": "/assets/(.*)",
-      "dest": "/assets/$1"
-    },
-    {
-      "src": "/vision/(.*)",
-      "dest": "/vision/$1"
-    },
-    {
-      "src": "/branding/(.*)",
-      "dest": "/branding/$1"
-    },
-    {
-      "src": "/(robots\\.txt|sitemap\\.xml)",
-      "dest": "/$1"
-    },
-    {
-      "src": "/(.*\\.(?:svg|png|ico|jpg|webp|woff2))",
-      "dest": "/$1"
-    },
-    {
-      "src": "/(.*)",
-      "dest": "/index.html"
-    }
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "npm run prebuild && vite build --outDir dist/client",
+  "outputDirectory": "dist/client",
+  "installCommand": "npm ci",
+  "rewrites": [
+    { "source": "/api/photo/:key", "destination": "https://interview-coach-api.onrender.com/api/photo/:key" },
+    { "source": "/((?!api/|assets/|vision/|branding/).*)", "destination": "/index.html" }
   ]
 }

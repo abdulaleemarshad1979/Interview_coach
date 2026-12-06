@@ -8,6 +8,8 @@ import { ServiceError } from "./errors";
 
 export const MEETING_CONSENT_VERSION = "discussion-transcription-v1";
 export const MEETING_TOKEN_TTL_SECONDS = 300;
+/** A group discussion holds the host plus three participants; the AI observer hears and reports on every one of them. */
+export const MAX_MEETING_MEMBERS = 4;
 export const DEFAULT_MEETING_RUBRIC = [
   { id: "argumentQuality", label: "Argument quality", description: "Relevant claims supported with reasoning or examples.", weight: 30 },
   { id: "topicUnderstanding", label: "Topic understanding", description: "Accurate, relevant contributions to the stated topic.", weight: 25 },
@@ -176,7 +178,7 @@ function configuredMedia(): MeetingMediaAdapter {
   };
   return {
     url,
-    ensureRoom: async (roomName) => { await service.createRoom({ name: roomName, maxParticipants: 20, emptyTimeout: 600 }); },
+    ensureRoom: async (roomName) => { await service.createRoom({ name: roomName, maxParticipants: MAX_MEETING_MEMBERS, emptyTimeout: 600 }); },
     issueToken: (roomName, identity, displayName) => issueMeetingToken(key, secret, roomName, identity, displayName),
     endRoom: async (roomName) => {
       // Cloud supports strict token revocation. Self-hosted servers still need short token TTLs.
@@ -378,12 +380,19 @@ export function createMeetingRouter(options: MeetingRouterOptions) {
     const reportSharingConsent = transcriptConsent && req.body.shareWithFaculty === true;
     const role = room.hostUserId === user.id ? "HOST" : "PARTICIPANT";
     const status = role === "HOST" || existing?.status === "ADMITTED" || !room.waitingRoom ? "ADMITTED" : "WAITING";
+    const full = () => MeetingMember.countDocuments({ roomCode: room.code, status: "ADMITTED", userId: { $ne: user.id } }).then(count => count >= MAX_MEETING_MEMBERS);
+    if (status === "ADMITTED" && existing?.status !== "ADMITTED" && await full()) fail(409, "ROOM_FULL", `This discussion is full (maximum ${MAX_MEETING_MEMBERS} participants).`);
     const now = new Date();
     const member = await MeetingMember.findOneAndUpdate({ roomCode: room.code, userId: user.id }, {
       $set: { displayName, role, status, transcriptConsent, reportSharingConsent, consentVersion: MEETING_CONSENT_VERSION, lastSeenAt: now,
         ...(transcriptConsent ? { consentGrantedAt: existing?.transcriptConsent ? existing.consentGrantedAt : now } : { consentRevokedAt: now }), expiresAt: room.expiresAt },
       $setOnInsert: { identity: identityOf(user.id), joinedAt: now, dataRevision: 0 },
     }, { upsert: true, returnDocument: "after" }).lean() as any;
+    // Concurrent joins can both pass the check above; the newest over the cap steps back out.
+    if (status === "ADMITTED" && existing?.status !== "ADMITTED" && await MeetingMember.countDocuments({ roomCode: room.code, status: "ADMITTED" }) > MAX_MEETING_MEMBERS) {
+      await MeetingMember.updateOne({ roomCode: room.code, userId: user.id }, { $set: { status: existing?.status || "LEFT" } });
+      fail(409, "ROOM_FULL", `This discussion is full (maximum ${MAX_MEETING_MEMBERS} participants).`);
+    }
     await recordConsent(room, user.id, transcriptConsent, reportSharingConsent);
     res.json(await snapshot(room, member));
   }));
@@ -414,6 +423,7 @@ export function createMeetingRouter(options: MeetingRouterOptions) {
     const admit = requireBoolean(req.body.admit, "Admission decision");
     const member = await MeetingMember.findOne({ roomCode: room.code, identity }).lean() as any;
     if (!member || member.role === "HOST") fail(400, "INVALID_PARTICIPANT", "Select a waiting participant.");
+    if (admit && member.status !== "ADMITTED" && await MeetingMember.countDocuments({ roomCode: room.code, status: "ADMITTED" }) >= MAX_MEETING_MEMBERS) fail(409, "ROOM_FULL", `This discussion is full (maximum ${MAX_MEETING_MEMBERS} participants).`);
     if (!admit && member.status === "ADMITTED") await media().removeParticipant(nameOfRoom(room.code), identity);
     await MeetingMember.updateOne({ roomCode: room.code, identity }, { $set: { status: admit ? "ADMITTED" : "DENIED", handRaised: false } });
     res.json({ success: true });

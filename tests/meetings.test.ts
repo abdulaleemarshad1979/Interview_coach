@@ -108,6 +108,13 @@ test("room passcodes, waiting admission and host operations cannot be bypassed w
   assert.equal(claims.sub, "user-alice"); assert.equal(claims.video?.room, `interview-coach-${code}`);
 });
 
+test("a discussion holds at most four members", async () => {
+  const { app } = fixture(); const created = await create(app, { waitingRoom: false }); const code = created.room.code;
+  for (const user of ["one", "two", "three"]) await join(app, code, user).expect(200);
+  const full = await join(app, code, "four").expect(409); assert.equal(full.body.code, "ROOM_FULL");
+  await join(app, code, "one").expect(200); // an existing member can still reconnect
+});
+
 test("concurrent room joins persist separate memberships and denied users cannot mint or renew tokens", async () => {
   const { app } = fixture(); const created = await create(app, { waitingRoom: false }); const code = created.room.code;
   const results = await Promise.all(["one", "two", "three"].map((user) => join(app, code, user)));

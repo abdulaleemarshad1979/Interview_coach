@@ -16,3 +16,7 @@ playwright-report/
 test-results/
 coverage/
 docs/benchmark-results/
+
+# local voice runtime
+local-voice/.venv/
+local-voice/models/

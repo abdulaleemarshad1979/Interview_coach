@@ -120,6 +120,7 @@ export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
               </div>
             </fieldset>}
 
+            {!staff && portal === "aus" && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">AUS sign-in is not available here because the AUS portal needs browser verification. Use the official AUS portal or contact your faculty coordinator.</p>}
             {staff ? <InputField label="Staff email" type="email" placeholder="Your staff account email" value={email} onChange={setEmail} disabled={loading} autoComplete="username" icon={User} required /> : <InputField label="Student roll number" type="text" placeholder="e.g. 24P31A1234" value={rollNo}
               onChange={updateRollNo} disabled={loading} autoComplete="username" maxLength={24} icon={User} required />}
             <InputField label={staff ? 'Staff password' : 'ECAP password'} type="password" placeholder="Your password" value={password}
@@ -142,7 +143,7 @@ export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
               </div>
             )}
 
-            <Button type="submit" loading={loading} disabled={loading} className="h-12 w-full rounded-[10px] bg-brand-primary text-sm font-bold text-white">
+            <Button type="submit" loading={loading} disabled={loading || (!staff && portal === "aus")} className="h-12 w-full rounded-[10px] bg-brand-primary text-sm font-bold text-white">
               {loading ? (staff ? 'Signing in…' : "Verifying with college portal…") : (staff ? 'Sign in to staff portal' : "Sign in with college portal")}
             </Button>
           </form>

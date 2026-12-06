@@ -42,6 +42,7 @@ test('verified college login creates a session and reuses the account after ECAP
   assert.equal(me.status, 200); assert.equal(me.body.user.id, first.body.user.id);
   const storedProfile: any = await mongoose.model<any>('Profile').findOne({ id: credentials.rollNo });
   assert.equal(storedProfile.ownerId, saved._id.toString());
+  assert.ok(!String(storedProfile.profile_image || '').includes('info.aec.edu.in'), 'a returning login must not replace the stored photo with the raw portal URL');
 });
 
 test('a stale local password cannot bypass portal authentication', async () => {

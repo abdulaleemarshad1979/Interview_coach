@@ -43,12 +43,26 @@ export class VoiceActivityDetector {
   private speaking = false;
   private hasSpeech = false;
   private voicedDurationMs = 0;
-  constructor(private threshold = 0.015, private onsetMs = 120, private releaseMs = 350) {}
+  /** Running estimate of the room's background level, so quiet microphones still trigger and noisy rooms do not. */
+  private floor = 0;
+  private firstAt: number | undefined;
+  private previousAtWasFirst = true;
+  private lastQuietAt: number | undefined;
+  constructor(private threshold = 0.008, private onsetMs = 120, private releaseMs = 350) {}
   update(rms: number, at: number): VoiceActivityState {
     const duration = this.previousAt === undefined ? 0 : Math.max(0, Math.min(1000, at - this.previousAt));
     this.previousAt = at;
     const energy = Number.isFinite(rms) ? Math.max(0, rms) : 0;
-    if (energy >= this.threshold) {
+    this.firstAt ??= at;
+    const calibrating = at - this.firstAt < 500; // quietest moment of the first half second = background level
+    if (calibrating) this.floor = this.previousAtWasFirst ? energy : Math.min(this.floor, energy);
+    this.previousAtWasFirst = false;
+    const limit = Math.max(this.threshold, this.floor * 3);
+    if (!calibrating && !this.speaking && energy < limit) this.floor = this.floor * 0.95 + energy * 0.05;
+    // Natural speech dips below the limit within a second or two; a level that never does for 6 s is a louder room, not speech.
+    if (energy < limit || this.lastQuietAt === undefined) this.lastQuietAt = at;
+    else if (!calibrating && at - this.lastQuietAt > 6000) { this.floor = Math.min(0.03, energy * 0.5); this.lastQuietAt = at; }
+    if (energy >= limit) {
       this.loudSince ??= at;
       this.lastLoudAt = at;
       if (at - this.loudSince >= this.onsetMs) { this.speaking = true; this.hasSpeech = true; }

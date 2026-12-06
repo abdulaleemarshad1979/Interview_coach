@@ -101,7 +101,8 @@ test('deadline closes questioning and difficulty changes are bounded', async () 
   const provider: AIProvider = { completeJson: async () => ({ value: close, usage: { promptTokens: 20, completionTokens: 10, totalTokens: 30 }, provider: 'test-fixture', model: 'test-fixture' }), transcribe: async () => ({ text: '', source: 'test-fixture' }) };
   const next = await generateInterviewTurn(session, provider);
   assert.equal(next.state, 'CLOSING'); assert.equal(next.currentQuestion, null); assert.equal(next.usage.totalTokens, 30);
-  assert.equal(validateDecision({ ...decision(), question: { ...decision().question, difficulty: 'advanced' } }, fixture(), false).question?.difficulty, questionPlan(fixture().turns.filter(turn => turn.role === 'candidate').length).difficulty);
+  const easy = fixture(); easy.memory.difficulty = 'beginner';
+  assert.equal(validateDecision({ ...decision(), question: { ...decision().question, difficulty: 'advanced' } }, easy, false).question?.difficulty, 'intermediate'); // one level at a time
   assert.throws(() => validateDecision({ ...decision(), question: { ...decision().question, difficulty: 'expert' } }, fixture(), false));
 });
 

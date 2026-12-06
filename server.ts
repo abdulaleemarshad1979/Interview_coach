@@ -13,9 +13,9 @@ import { createMeetingRouter } from "./backend/meetings";
 import { createCampusRouter, profileReadFilter, mayReadProfile } from "./backend/campus";
 import { pageParameters } from "./backend/campusValidation";
 import { createApiLimiter, restrictOrigins } from "./backend/security";
-import { buildGithubContext } from "./backend/github";
+import { buildGithubContext, fetchRepos, enrichRepo } from "./backend/github";
 import { createDiscussionRouter } from "./backend/discussion/router";
-import { verifyCollegePortal, validatePortalLogin, PortalError, portalUrl } from "./backend/collegePortal";
+import { verifyCollegePortal, loginToPortal, validatePortalLogin, PortalError, portalUrl, AUS_UNSUPPORTED } from "./backend/collegePortal";
 import { decodeDataUri, fetchPublicPhoto, isPhotoUrl, readPhoto, storePhoto, storedPhotoSource } from "./backend/photos";
 import { createPasswordHash, verifyPassword, PASSWORD_SCHEME, validateCredentials, configuredRoles, effectiveRoles, sanitizeMetadata, profileIdForUser, canAccessProfile, sanitizeProfile } from "./backend/authSafety";
 
@@ -436,8 +436,24 @@ app.post("/api/voice/synthesize", requireAuth, async (req, res) => {
   if (!allowedVoices.includes(requestedVoice)) {
     return res.status(400).json({ error: "Unsupported voice. Use Jade-PlayAI, Aaliyah-PlayAI, Constance-PlayAI, or Fritz-PlayAI." });
   }
+  // Mithi Tiny (local CPU model) is the natural-voice default; Groq is the fallback when it is not configured or down.
+  const mithiUrl = process.env.LOCAL_TTS_URL;
+  if (mithiUrl) {
+    try {
+      const upstream = await fetch(mithiUrl, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, voice: process.env.MITHI_VOICE || "charvi", lang: process.env.MITHI_LANG || "en" }), signal: AbortSignal.timeout(8000) });
+      if (upstream.ok) {
+        const bytes = Buffer.from(await upstream.arrayBuffer());
+        res.setHeader("Content-Type", "audio/wav");
+        res.setHeader("Content-Length", String(bytes.length));
+        res.setHeader("Cache-Control", "private, no-store");
+        return res.send(bytes);
+      }
+      console.warn("[voice] Mithi TTS returned", upstream.status);
+    } catch (error: any) { console.warn("[voice] Mithi TTS unreachable", { name: error?.name }); }
+  }
   if (!process.env.GROQ_API_KEY) {
-    return res.status(503).json({ error: "Groq TTS is not configured." });
+    return res.status(503).json({ error: mithiUrl ? "Speech generation temporarily unavailable." : "No text-to-speech provider is configured (set LOCAL_TTS_URL for Mithi Tiny or GROQ_API_KEY)." });
   }
   try {
     const audio = await getGroqClient().audio.speech.create({
@@ -469,31 +485,33 @@ app.post("/api/voice/transcribe", requireAuth, async (req, res) => {
   if (bytes.length < 512 || bytes.length > 10 * 1024 * 1024) {
     return res.status(400).json({ error: "Audio length must be between 512 bytes and 10 MB." });
   }
-  try {
-    if (process.env.GROQ_API_KEY) {
-      const ext = mimeType.includes("wav") ? "wav" : mimeType.includes("ogg") ? "ogg" : mimeType.includes("mp4") || mimeType.includes("x-m4a") ? "m4a" : mimeType.includes("mpeg") || mimeType.includes("mp3") ? "mp3" : "webm";
-      const upload = new File([bytes], `speech.${ext}`, { type: mimeType });
+  // Whisper invents stock phrases for silence/noise; discard those instead of showing the candidate words they never said.
+  const clean = (text: string) => /^\s*(thank you[.!]?|thanks for watching[.!]?|you|bye[.!]?|\.+)\s*$/i.test(text) ? "" : text.trim();
+  const ext = mimeType.includes("wav") ? "wav" : mimeType.includes("ogg") ? "ogg" : mimeType.includes("mp4") || mimeType.includes("x-m4a") ? "m4a" : mimeType.includes("mpeg") || mimeType.includes("mp3") ? "mp3" : "webm";
+  let groqStatus = 0;
+  if (process.env.GROQ_API_KEY) {
+    try {
       const transcript = await getGroqClient().audio.transcriptions.create({
-        file: upload, model: process.env.GROQ_STT_MODEL || "whisper-large-v3-turbo",
+        file: new File([bytes], `speech.${ext}`, { type: mimeType }), model: process.env.GROQ_STT_MODEL || "whisper-large-v3-turbo",
         language: "en", response_format: "json", temperature: 0,
       });
       res.setHeader("Cache-Control", "private, no-store");
-      return res.json({ text: transcript.text || "", source: "groq" });
-    }
+      return res.json({ text: clean(transcript.text || ""), source: "groq" });
+    } catch (error: any) { groqStatus = error?.status || 0; console.warn("[voice] Groq STT failed, trying local", { status: groqStatus }); }
+  }
+  try {
     const localUrl = process.env.LOCAL_STT_URL;
-    if (!localUrl) return res.status(503).json({ error: "No speech recognizer configured." });
+    if (!localUrl) return res.status(groqStatus === 429 ? 429 : process.env.GROQ_API_KEY ? 502 : 503).json({ error: process.env.GROQ_API_KEY ? "Transcription temporarily unavailable." : "No speech recognizer configured." });
     const form = new FormData();
-    const ext = mimeType.includes("wav") ? "wav" : mimeType.includes("mp4") || mimeType.includes("x-m4a") ? "m4a" : mimeType.includes("ogg") ? "ogg" : "webm";
     form.append("audio", new Blob([bytes], { type: mimeType }), `speech.${ext}`);
     const upstream = await fetch(localUrl, { method: "POST", body: form, signal: AbortSignal.timeout(20000) });
     if (!upstream.ok) throw new Error(`Local transcription returned ${upstream.status}`);
     const data: any = await upstream.json();
     res.setHeader("Cache-Control", "private, no-store");
-    return res.json({ text: String(data.text || ""), source: "local" });
+    return res.json({ text: clean(String(data.text || "")), source: "local" });
   } catch (error: any) {
-    const status = error?.status === 429 ? 429 : 502;
     console.error("[voice] STT provider failed", { status: error?.status || 0 });
-    return res.status(status).json({ error: "Transcription temporarily unavailable." });
+    return res.status(502).json({ error: "Transcription temporarily unavailable." });
   }
 });
 
@@ -927,6 +945,7 @@ app.get("/api/photo/:key", async (req, res) => {
     res.setHeader("Cache-Control", "private, max-age=86400, immutable");
     res.setHeader("ETag", `"${photo.sha1}"`);
     res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cross-Origin-Resource-Policy", "cross-origin"); // the Vercel frontend embeds this image
     if (req.headers["if-none-match"] === `"${photo.sha1}"`) return res.status(304).end();
     res.type(photo.contentType).send(photo.bytes);
   } catch { res.status(503).end(); }
@@ -964,8 +983,13 @@ app.post("/api/college/login", async (req, res) => {
   res.setHeader("Cache-Control", "private, no-store");
   try {
     const credentials = validatePortalLogin(req.body);
-    const profile = await verifyCollegePortal(credentials.rollNo, credentials.password, credentials.portal);
-    await connectDB();
+    if (credentials.portal === "aus") throw new PortalError("PORTAL_VERIFICATION_REQUIRED", AUS_UNSUPPORTED, 503);
+    const started = Date.now();
+    const db = connectDB(); // overlaps the DB handshake with the portal round trips
+    db.catch(() => {});
+    const portalSession = await loginToPortal(credentials.rollNo, credentials.password, credentials.portal);
+    const portalMs = Date.now() - started;
+    await db;
     const email = `${credentials.rollNo.toLowerCase()}@aec.edu.in`;
     let user = await User.findOne({ email });
     if (user?.staffProvisioned || configuredRoles(email).is_faculty) {
@@ -974,6 +998,9 @@ app.post("/api/college/login", async (req, res) => {
     if (user?.user_metadata?.college_portal && user.user_metadata.college_portal !== credentials.portal) {
       throw new PortalError("PORTAL_ACCOUNT_CONFLICT", "This roll number is already linked to another college portal. Contact the administrator.", 409);
     }
+    // Returning students already have a stored photo (refreshed by /api/college/sync-public), so skip the slow image download.
+    const returning = Boolean(user?.user_metadata?.is_synced && user?.user_metadata?.profile_image);
+    const verifiedProfile = await portalSession.loadProfile(!returning); // validated before any account is created
     if (!user) {
       // Required legacy password fields hold a random unusable secret, never the ECAP password.
       const salt = generateSalt();
@@ -987,9 +1014,10 @@ app.post("/api/college/login", async (req, res) => {
       }
     }
     const classSection = typeof req.body.classSection === "string" ? req.body.classSection.trim().slice(0, 100) : undefined;
-    const syncedProfile = await persistCollegeProfile(user, profile, classSection);
+    const syncedProfile = await persistCollegeProfile(user, verifiedProfile, classSection);
     const token = crypto.randomBytes(32).toString("hex");
     await Session.create({ token, userId: user._id });
+    console.info("[college] login ok", { portalMs, totalMs: Date.now() - started, returning });
     const publicUser = { id: user._id.toString(), email: user.email, user_metadata: { ...user.user_metadata, ...effectiveRoles(user) } };
     return res.json({ user: publicUser, session: { access_token: token, user: publicUser }, profile: syncedProfile });
   } catch (error) { return sendPortalError(res, error, req.body?.portal); }
@@ -1027,33 +1055,24 @@ app.post("/api/college/auth-sync", async (req, res) => {
 
 
 // Helper: Fetch public repos via GitHub API
+/** Non-fork repos, with README/language/commit context for the most recently pushed ones so claims can actually be cross-checked. */
 async function fetchGitHubRepos(username: string): Promise<any[]> {
-  try {
-    const response = await fetch(`https://api.github.com/users/${username}/repos?sort=updated&per_page=100`, {
-      headers: {
-        "User-Agent": "interview-coach-app"
-      }
-    });
-    if (!response.ok) {
-      if (response.status === 404) {
-        throw new Error("GitHub user not found.");
-      }
-      throw new Error(`GitHub API returned status ${response.status}`);
-    }
-    const repos = await response.json();
-    return repos.map((r: any) => ({
-      name: r.name,
-      description: r.description || "No description provided.",
-      languages_url: r.languages_url,
-      primaryLanguage: r.language || "Unknown",
-      stars: r.stargazers_count,
-      forks: r.forks_count,
-      url: r.html_url
-    }));
-  } catch (err: any) {
-    console.error("Error fetching GitHub repos:", err);
-    return [];
+  if (!/^[a-z\d](?:[a-z\d-]{0,38})$/i.test(username)) throw Object.assign(new Error("Enter a valid GitHub username."), { status: 400 });
+  let repos: Awaited<ReturnType<typeof fetchRepos>>;
+  try { repos = await fetchRepos(username); }
+  catch (error: any) {
+    if (error?.status === 404) throw Object.assign(new Error("GitHub user not found."), { status: 404 });
+    if (error?.status === 403 || error?.status === 429) throw Object.assign(new Error("GitHub rate limit reached. Add a GITHUB_TOKEN on the server or try again in a few minutes."), { status: 503 });
+    throw Object.assign(new Error("GitHub is unreachable right now. Please try again."), { status: 503 });
   }
+  const recent = await Promise.all(repos.slice(0, 6).map(repo => enrichRepo(username, repo)));
+  const enriched = new Map(recent.map(repo => [repo.id, repo]));
+  return repos.map(repo => {
+    const full: any = enriched.get(repo.id) || repo;
+    return { name: full.name, description: full.description || "No description provided.", languages: full.languages || (full.language ? [full.language] : []),
+      primaryLanguage: full.language || "Unknown", stars: full.stars, forks: full.forks, url: full.url, topics: full.topics,
+      ...(full.readme ? { readme: full.readme.slice(0, 1200) } : {}), ...(full.commits?.length ? { recentCommits: full.commits } : {}) };
+  });
 }
 
 // 2. API Endpoint: Analyze Resume + GitHub Profile
@@ -1087,14 +1106,15 @@ app.post("/api/analyze", requireAuth, async (req: any, res) => {
       if (typeof resumeBase64 !== "string" || resumeBase64.length > 7 * 1024 * 1024 || !/^[A-Za-z0-9+/]+={0,2}$/.test(resumeBase64) || (resumeMimeType && resumeMimeType !== "application/pdf")) return res.status(400).json({ error: "Upload a valid PDF of at most 5 MB." });
       const pdfBuffer = Buffer.from(resumeBase64, "base64");
       if (pdfBuffer.length > 5 * 1024 * 1024 || pdfBuffer.subarray(0, 5).toString("ascii") !== "%PDF-") return res.status(400).json({ error: "The resume must be a valid PDF of at most 5 MB." });
-      try { resumeText = (await pdf(pdfBuffer)).text.slice(0, 20000); }
+      try { resumeText = (await pdf(pdfBuffer)).text.replace(/\s+\n/g, "\n").trim().slice(0, 20000); }
       catch { return res.status(400).json({ error: "The PDF could not be read. Upload an unencrypted PDF with selectable text." }); }
+      if (resumeText.length < 80) return res.status(400).json({ error: "No readable text found in the PDF. It looks scanned or image-only; export a text-based PDF and try again." });
     }
 
     const prompt = `You are an elite technical interviewer and resume auditor. Analyze the uploaded resume text and the fetched GitHub repositories to:
 1. Parse the resume cleanly to extract skills, education, projects, and experiences.
 2. Summarize the candidate's public repositories: stack, star count, and projects.
-3. Cross-reference the resume projects and skill claims with the actual code/repositories fetched from GitHub. Note which claims are "proven" (have corresponding repositories or technologies on GitHub) vs "unproven" (claimed on resume but no evidence on GitHub) or vague.
+3. Cross-reference the resume projects and skill claims with the repositories below (each has languages, README excerpt and recent commit messages when available). A claim is "proven" ONLY if a named repository, its README, languages or commits support it; say which repository in the claim text. A claim is "unproven" if nothing supports it. Do not invent repositories, skills or claims that are not in the data, and leave a list empty rather than guessing.
 4. Calculate an alignment score (0 to 100) and provide professional, constructiveness-driven suggestions.
 
 Resume Text:
@@ -1170,43 +1190,26 @@ Respond with STRICT JSON matching this schema:
     });
 
     const rawResult = parseLLMJson(completionText, {});
-    const defaultAnalysis = {
-      parsedResume: {
-        name: "Candidate",
-        email: "",
-        education: [],
-        skills: ["Full Stack Development", "JavaScript", "React"],
-        projects: [],
-        experience: [],
-        achievements: []
-      },
-      githubAnalysis: {
-        primaryStack: ["JavaScript", "TypeScript"],
-        repos: repos || [],
-        qualitySignals: ["Active GitHub profile"],
-        weakAreas: ["Add more detailed readmes and commit histories"]
-      },
-      crossReference: {
-        alignmentScore: 80,
-        provenClaims: ["Has active repositories using relevant programming languages"],
-        unprovenClaims: ["No direct project evidence for all listed resume skills"],
-        suggestions: ["Build more projects showcasing your core frontend and backend expertise"]
-      }
-    };
-
+    if (!rawResult?.parsedResume && !rawResult?.crossReference) return res.status(502).json({ error: "The AI returned no usable analysis. Please try again." });
+    const list = (value: unknown) => Array.isArray(value) ? value.filter(item => typeof item === "string" && item.trim()).slice(0, 12) : [];
+    const cross = rawResult.crossReference || {};
+    const proven = list(cross.provenClaims), unproven = list(cross.unprovenClaims);
+    // Never invent a score: use the model's number when valid, else the share of claims it could prove.
+    const given = Number(cross.alignmentScore);
+    const alignmentScore = Number.isFinite(given) && given >= 0 && given <= 100 ? Math.round(given) : (proven.length + unproven.length ? Math.round(100 * proven.length / (proven.length + unproven.length)) : 0);
+    const resume = rawResult.parsedResume || {};
     const result = {
-      parsedResume: { ...defaultAnalysis.parsedResume, ...(rawResult.parsedResume || {}) },
-      githubAnalysis: {
-        ...defaultAnalysis.githubAnalysis,
-        ...(rawResult.githubAnalysis || {}),
-        repos: repos || []
-      },
-      crossReference: { ...defaultAnalysis.crossReference, ...(rawResult.crossReference || {}) }
+      parsedResume: { name: typeof resume.name === "string" ? resume.name : "", email: typeof resume.email === "string" ? resume.email : "",
+        education: Array.isArray(resume.education) ? resume.education : [], skills: list(resume.skills), projects: Array.isArray(resume.projects) ? resume.projects : [],
+        experience: Array.isArray(resume.experience) ? resume.experience : [], achievements: list(resume.achievements) },
+      githubAnalysis: { primaryStack: list(rawResult.githubAnalysis?.primaryStack), repos: repos || [],
+        qualitySignals: list(rawResult.githubAnalysis?.qualitySignals), weakAreas: list(rawResult.githubAnalysis?.weakAreas) },
+      crossReference: { alignmentScore, provenClaims: proven, unprovenClaims: unproven, suggestions: list(cross.suggestions) },
     };
     res.json(result);
   } catch (error: any) {
     console.error("[analysis] Request failed", { status: error?.status });
-    res.status(500).json({ error: error.message });
+    res.status(error?.status >= 400 && error.status < 600 ? error.status : 500).json({ error: error.message });
   }
 });
 

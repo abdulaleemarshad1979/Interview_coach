@@ -85,3 +85,17 @@ test('actual Mongo interview persistence survives provider failure without fabri
   assert.equal((await request(app).delete(`/api/interview/sessions/${session.id}`).set('Authorization', auth)).status, 204);
   assert.equal((await request(app).get(`/api/interview/sessions/${session.id}`).set('Authorization', auth)).status, 404);
 });
+
+test('voice synthesis prefers the local Mithi service and reports an outage when no fallback exists', async () => {
+  const http = await import('node:http');
+  const stub = http.createServer((_req, res) => { res.setHeader('Content-Type', 'audio/wav'); res.end(Buffer.from('RIFF....WAVEfake')); });
+  await new Promise<void>(resolve => stub.listen(0, '127.0.0.1', resolve));
+  try {
+    process.env.LOCAL_TTS_URL = `http://127.0.0.1:${(stub.address() as any).port}/speak`;
+    const ok = await request(app).post('/api/voice/synthesize').set('Authorization', auth).send({ text: 'Tell me about a recent project.', voice: 'Jade-PlayAI' });
+    assert.equal(ok.status, 200); assert.match(ok.headers['content-type'], /audio\/wav/);
+    stub.close(); await new Promise(resolve => setTimeout(resolve, 50));
+    const down = await request(app).post('/api/voice/synthesize').set('Authorization', auth).send({ text: 'Tell me about a recent project.', voice: 'Jade-PlayAI' });
+    assert.equal(down.status, 503); // Mithi unreachable and GROQ_API_KEY unset
+  } finally { delete process.env.LOCAL_TTS_URL; stub.close(); }
+});

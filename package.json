@@ -21,6 +21,7 @@
     "test:browser": "npm run build && playwright test",
     "test:providers": "node --env-file-if-exists=.env --import tsx --test tests/providers.live.test.ts",
     "db:migrate": "node --env-file-if-exists=.env --import tsx scripts/migrate.ts",
+    "voice:tts": "cd local-voice && .venv/bin/python tts_server.py --port 8091 --threads 4",
     "benchmark:voice": "node --env-file-if-exists=.env --import tsx scripts/benchmark-voice.ts",
     "staff:provision": "node --env-file-if-exists=.env --import tsx scripts/provision-staff.ts"
   },

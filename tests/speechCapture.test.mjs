@@ -90,3 +90,20 @@ test("transcription preserves the authenticated base64 JSON endpoint and provide
     assert.equal(Buffer.from(request.body.audio, "base64").length, 1024);
   } finally { globalThis.fetch = originalFetch; if (originalStorage) globalThis.localStorage = originalStorage; else delete globalThis.localStorage; }
 });
+
+test("VAD adapts to the room: steady background noise is not speech, a quiet microphone still is", () => {
+  const noisy = new VoiceActivityDetector();
+  for (let t = 0; t < 2000; t += 50) noisy.update(0.012, t); // constant hum above the base threshold
+  assert.equal(noisy.update(0.012, 2050).hasSpeech, false);
+  const quiet = new VoiceActivityDetector();
+  for (let t = 0; t < 600; t += 50) quiet.update(0.001, t);
+  let state; for (let t = 600; t < 1000; t += 50) state = quiet.update(0.02, t);
+  assert.equal(state.speaking, true);
+});
+
+test("VAD recovers when the room gets louder and never dips again", () => {
+  const vad = new VoiceActivityDetector();
+  for (let t = 0; t < 600; t += 50) vad.update(0.001, t);
+  let state; for (let t = 600; t < 12000; t += 50) state = vad.update(0.02, t); // a fan starts and never stops
+  assert.equal(state.speaking, false);
+});
