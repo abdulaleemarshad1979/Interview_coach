@@ -37,6 +37,8 @@ test('verified college login creates a session and reuses the account after ECAP
   assert.equal(second.body.user.id, first.body.user.id);
   assert.equal(second.body.user.user_metadata.github_username, 'example-projects');
   assert.equal(second.body.profile.classSection, 'Section B');
+  assert.equal(second.body.profile.name, first.body.profile.name, 'a returning login answers from the verified stored profile');
+  assert.equal(second.body.profile.attendance, 78.4);
   assert.equal(await mongoose.model<any>('User').countDocuments({ email: saved.email }), 1);
   const me = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${second.body.session.access_token}`);
   assert.equal(me.status, 200); assert.equal(me.body.user.id, first.body.user.id);

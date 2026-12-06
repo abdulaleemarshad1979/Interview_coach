@@ -1016,6 +1016,26 @@ app.post("/api/college/login", async (req, res) => {
     }
     // Returning students already have a stored photo (refreshed by /api/college/sync-public), so skip the slow image download.
     const returning = Boolean(user?.user_metadata?.is_synced && user?.user_metadata?.profile_image);
+    const classSection = typeof req.body.classSection === "string" ? req.body.classSection.trim().slice(0, 100) : undefined;
+    if (returning) {
+      // Fast path: the portal login already proved the credentials, and the profile load is the slow step (~10 s).
+      // Answer from the verified stored profile and refresh it in the background.
+      const stored = await Profile.findOne({ id: credentials.rollNo }).lean();
+      if (stored?.is_synced && (!stored.ownerId || stored.ownerId === user._id.toString())) {
+        const token = crypto.randomBytes(32).toString("hex");
+        await Session.create({ token, userId: user._id });
+        console.info("[college] login ok", { portalMs, totalMs: Date.now() - started, returning, fast: true });
+        const publicUser = { id: user._id.toString(), email: user.email, user_metadata: { ...user.user_metadata, ...effectiveRoles(user) } };
+        const profile = { studentId: credentials.rollNo, portal: credentials.portal, name: stored.name, department: stored.department,
+          classSection: stored.class_section || classSection || "", academicYear: user.user_metadata?.academic_year || "", attendance: stored.attendance,
+          profileImage: stored.profile_image || stored.avatar_url || "", collegeAssessments: stored.college_assessments || [], isSynced: true };
+        res.json({ user: publicUser, session: { access_token: token, user: publicUser }, profile });
+        void portalSession.loadProfile(false)
+          .then(fresh => persistCollegeProfile(user, fresh, classSection))
+          .catch(err => console.warn("[college] background profile refresh failed", { code: err instanceof PortalError ? err.code : "UNKNOWN" }));
+        return;
+      }
+    }
     const loadStart = Date.now();
     const verifiedProfile = await portalSession.loadProfile(!returning); // validated before any account is created
     const loadMs = Date.now() - loadStart;
@@ -1031,7 +1051,6 @@ app.post("/api/college/login", async (req, res) => {
         throw new PortalError("PORTAL_ACCOUNT_CONFLICT", "This roll number is linked to another account. Contact the administrator.", 409);
       }
     }
-    const classSection = typeof req.body.classSection === "string" ? req.body.classSection.trim().slice(0, 100) : undefined;
     const persistStart = Date.now();
     const syncedProfile = await persistCollegeProfile(user, verifiedProfile, classSection);
     const persistMs = Date.now() - persistStart;
