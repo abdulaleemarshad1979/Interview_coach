@@ -22,7 +22,7 @@ import threading
 import numpy as np
 import soundfile as sf
 import uvicorn
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel
 
@@ -65,7 +65,10 @@ def health():
 
 
 @app.post("/speak")
-def speak(req: SpeakRequest):
+def speak(req: SpeakRequest, x_tts_token: str | None = Header(default=None)):
+    expected = os.environ.get("TTS_TOKEN")  # the public Render free tier has no private network
+    if expected and x_tts_token != expected:
+        raise HTTPException(401, "Unauthorized")
     if _tts is None:
         raise HTTPException(503, "Voice still loading, try again shortly.")
     text = (req.text or "").strip()

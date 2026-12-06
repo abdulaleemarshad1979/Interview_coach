@@ -440,7 +440,7 @@ app.post("/api/voice/synthesize", requireAuth, async (req, res) => {
   const mithiUrl = process.env.LOCAL_TTS_URL;
   if (mithiUrl) {
     try {
-      const upstream = await fetch(mithiUrl, { method: "POST", headers: { "Content-Type": "application/json" },
+      const upstream = await fetch(mithiUrl, { method: "POST", headers: { "Content-Type": "application/json", ...(process.env.TTS_TOKEN ? { "X-TTS-Token": process.env.TTS_TOKEN } : {}) },
         body: JSON.stringify({ text, voice: process.env.MITHI_VOICE || "charvi", lang: process.env.MITHI_LANG || "en" }), signal: AbortSignal.timeout(8000) });
       if (upstream.ok) {
         const bytes = Buffer.from(await upstream.arrayBuffer());

@@ -1,12 +1,12 @@
 # Render Blueprint: backend API + Mithi Tiny voice. Frontend lives on Vercel, database on Supabase/MongoDB.
 # Singapore keeps the API close to the Indian college ERP and to students (login makes several round trips to the ERP).
-# Free web services sleep after 15 min idle (30-60 s cold start): use "starter" or above for a live deployment.
+# Free web services sleep after 15 min idle (30-60 s cold start) and get 0.1 CPU / 512 MB: fine for a pilot, use "starter" for a live cohort.
 services:
   - type: web
     name: interview-coach-api
     runtime: node
     region: singapore
-    plan: starter
+    plan: free
     buildCommand: npm ci && npm run build
     startCommand: npm start
     healthCheckPath: /api/health
@@ -27,14 +27,16 @@ services:
       - { key: LIVEKIT_API_SECRET, sync: false }
       - { key: ADMIN_EMAILS, sync: false }
       - { key: FACULTY_EMAILS, sync: false }
-      - { key: LOCAL_TTS_URL, value: http://interview-coach-voice:10000/speak }
+      - { key: LOCAL_TTS_URL, sync: false }        # https://interview-coach-voice.onrender.com/speak
+      - { key: TTS_TOKEN, sync: false }            # same random value on both services
       - { key: AI_MAX_CONCURRENT_REQUESTS, value: "12" }
-  - type: pserv
+  - type: web # free tier has no private services, so this is public and guarded by TTS_TOKEN
     name: interview-coach-voice
     runtime: docker
     region: singapore
-    plan: starter
+    plan: free
     dockerfilePath: ./local-voice/Dockerfile
     dockerContext: ./local-voice
     envVars:
       - { key: PORT, value: "10000" }
+      - { key: TTS_TOKEN, sync: false }
