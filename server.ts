@@ -1023,7 +1023,7 @@ app.post("/api/college/login", async (req, res) => {
       // Required legacy password fields hold a random unusable secret, never the ECAP password.
       const salt = generateSalt();
       const passwordHash = await createPasswordHash(crypto.randomBytes(32).toString("hex"), salt);
-      user = await User.findOneAndUpdate({ email }, { $setOnInsert: { email, salt, passwordHash, passwordScheme: PASSWORD_SCHEME,
+      user = await (User as any).findOneAndUpdate({ email }, { $setOnInsert: { email, salt, passwordHash, passwordScheme: PASSWORD_SCHEME,
         user_metadata: { roll_number: credentials.rollNo, college_portal: credentials.portal, is_faculty: false, is_admin: false } } },
         { upsert: true, returnDocument: "after", setDefaultsOnInsert: true });
       // Recheck after a concurrent first login creates the account.
@@ -3430,6 +3430,9 @@ async function initServer() {
     (process.env.NODE_ENV !== "production" &&
       process.argv[1] &&
       (process.argv[1].endsWith("server.ts") || process.argv[1].includes("tsx")));
+
+  // Unknown API paths must be a JSON 404, not the SPA page with status 200.
+  app.use("/api", (_req, res) => res.status(404).json({ error: "Not found.", code: "NOT_FOUND" }));
 
   if (isDev) {
     const { createServer: createViteServer } = await import("vite");

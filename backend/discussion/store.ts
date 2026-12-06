@@ -10,7 +10,7 @@ export interface DiscussionStore {
   list(ownerId: string, limit: number): Promise<Array<Pick<DiscussionSession, 'id' | 'topic' | 'state' | 'createdAt' | 'updatedAt'> & { overallScore: number | null }>>;
 }
 
-const Doc: mongoose.Model<any> = mongoose.models.DiscussionSessionDoc || mongoose.model('DiscussionSessionDoc', new mongoose.Schema({
+const Doc: mongoose.Model<any> = mongoose.models.DiscussionSessionDoc || mongoose.model<any>('DiscussionSessionDoc', new mongoose.Schema({
   _id: String, ownerId: { type: String, required: true, index: true }, version: { type: Number, default: 0 },
   payload: mongoose.Schema.Types.Mixed, createdAt: Date, updatedAt: Date,
 }, { versionKey: false, minimize: false, collection: 'discussion_sessions' }));

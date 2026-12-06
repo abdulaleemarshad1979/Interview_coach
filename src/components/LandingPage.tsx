@@ -64,7 +64,7 @@ export default function LandingPage({ onNavigate, isLoggedIn }: LandingPageProps
             variants={itemVariants}
             className="text-gray-400 text-base sm:text-lg max-w-xl font-normal leading-relaxed"
           >
-            A high-fidelity mock interview coach powered by Gemini. Upload your resume, input your GitHub, and experience an adaptive technical examination customized precisely to your proven codebase and claimed skills.
+            A high-fidelity mock interview coach powered by adaptive AI. Upload your resume, input your GitHub, and experience an adaptive technical examination customized precisely to your proven codebase and claimed skills.
           </motion.p>
 
           {/* CTAs */}

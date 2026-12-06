@@ -13,7 +13,7 @@ const PhotoSchema = new mongoose.Schema({
   sourceUrl: { type: String, default: '' },
   updatedAt: { type: Date, default: Date.now },
 }, { versionKey: false, collection: 'profile_photos' });
-const ProfilePhoto: mongoose.Model<any> = mongoose.models.ProfilePhoto || mongoose.model('ProfilePhoto', PhotoSchema);
+const ProfilePhoto: mongoose.Model<any> = mongoose.models.ProfilePhoto || mongoose.model<any>('ProfilePhoto', PhotoSchema);
 
 export function decodeDataUri(value: unknown): { mime: string; bytes: Buffer } | null {
   const match = typeof value === 'string' ? /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(value) : null;
