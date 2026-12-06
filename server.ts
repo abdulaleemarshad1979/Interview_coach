@@ -1016,7 +1016,9 @@ app.post("/api/college/login", async (req, res) => {
     }
     // Returning students already have a stored photo (refreshed by /api/college/sync-public), so skip the slow image download.
     const returning = Boolean(user?.user_metadata?.is_synced && user?.user_metadata?.profile_image);
+    const loadStart = Date.now();
     const verifiedProfile = await portalSession.loadProfile(!returning); // validated before any account is created
+    const loadMs = Date.now() - loadStart;
     if (!user) {
       // Required legacy password fields hold a random unusable secret, never the ECAP password.
       const salt = generateSalt();
@@ -1030,10 +1032,12 @@ app.post("/api/college/login", async (req, res) => {
       }
     }
     const classSection = typeof req.body.classSection === "string" ? req.body.classSection.trim().slice(0, 100) : undefined;
+    const persistStart = Date.now();
     const syncedProfile = await persistCollegeProfile(user, verifiedProfile, classSection);
+    const persistMs = Date.now() - persistStart;
     const token = crypto.randomBytes(32).toString("hex");
     await Session.create({ token, userId: user._id });
-    console.info("[college] login ok", { portalMs, totalMs: Date.now() - started, returning });
+    console.info("[college] login ok", { portalMs, loadMs, persistMs, totalMs: Date.now() - started, returning });
     const publicUser = { id: user._id.toString(), email: user.email, user_metadata: { ...user.user_metadata, ...effectiveRoles(user) } };
     return res.json({ user: publicUser, session: { access_token: token, user: publicUser }, profile: syncedProfile });
   } catch (error) { return sendPortalError(res, error, req.body?.portal); }
